@@ -86,12 +86,16 @@ final class JaKoPack {
         Permanent(String reason){super(reason);}
     }
     static int percent(File dir){
+        if(ready(dir))return 100;
         long n=0;
         for(Asset[] list:new Asset[][]{MODELS,new Asset[]{ARCHIVE}})for(Asset a:list)
             n+=Math.min(a.bytes,Math.max(new File(dir,a.name).length(),new File(dir,a.name+".part").length()));
         return (int)Math.min(99,n*100/TOTAL);
     }
     static void fetch(Asset a,File dir,long offset,Status status,Cancel cancel)throws Exception{
+        fetch(a,dir,offset,status,cancel,TOTAL,"일본어 번역 모델 준비");
+    }
+    static void fetch(Asset a,File dir,long offset,Status status,Cancel cancel,long total,String label)throws Exception{
         File dest=new File(dir,a.name),tmp=new File(dir,a.name+".part");
         if(valid(a,dest,cancel))return;
         if(dest.exists())dest.delete();
@@ -104,7 +108,7 @@ final class JaKoPack {
             try{
                 if(pos<a.bytes){
                     conn=(HttpURLConnection)new URL(a.url).openConnection();
-                    conn.setReadTimeout(6000);conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(25000);conn.setConnectTimeout(12000);
                     conn.setRequestProperty("Accept-Encoding","identity");
                     if(pos>0)conn.setRequestProperty("Range","bytes="+pos+"-");
                     int code=conn.getResponseCode();
@@ -120,15 +124,15 @@ final class JaKoPack {
                             check(cancel);
                             if((pos+=n)>a.bytes)throw new IOException("oversize");
                             out.write(buf,0,n);
-                            long percent=Math.min(99,(offset+pos)*100/TOTAL);
-                            if(last!=percent){last=percent;status.set("일본어 번역 모델 준비 "+percent+"%");}
+                            long percent=Math.min(99,(offset+pos)*100/total);
+                            if(last!=percent){last=percent;status.set(label+" "+percent+"%");}
                         }
                     }
                     if(pos!=a.bytes)throw new EOFException();
                 }
                 check(cancel);
                 if(!valid(a,tmp,cancel)){tmp.delete();if(++hashes==3)throw new Permanent("검증 3회 실패");throw new IOException("hash");}
-                move(tmp,dest);return;
+                check(cancel);move(tmp,dest);return;
             }catch(IOException e){if(e instanceof Permanent||retry==2)throw e;Thread.sleep(500L*(1+retry));}
             finally{if(conn!=null)conn.disconnect();}
         }
@@ -151,7 +155,7 @@ final class JaKoPack {
                     }
                 }
                 if(found!=null){
-                    if(!valid(found,tmp,cancel))throw new IOException("dictionary");
+                    if(!valid(found,tmp,cancel))throw new Permanent("dictionary");
                     move(tmp,new File(dir,found.name));
                 }
                 in.readFully(header,0,(int)((512-size%512)%512));

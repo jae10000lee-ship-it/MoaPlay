@@ -19,7 +19,18 @@ final class Japanese {
         return LOOP.matcher(t).replaceAll("$1");
     }
     // Normalize a standalone elongated acknowledgement, never a question or a longer word.
+    static String clean(String raw){
+        String s=raw.trim();
+        for(int i=0;i<2;i++){
+            String v=s.replaceFirst("^(?:えーと|えっと|えー|あのー|そのー|うーん|んー|まー|なんか|まあ|(?:あの|その)(?=[、,。 .]))[、,。.\\s]*","");
+            if(v.isEmpty()||v.matches("[！？」]+"))break;
+            s=v;
+        }
+        s=s.replaceFirst("^(.{1,3})[、,]\\1","$1").replaceFirst("^([私僕俺]|[ぁ-ん]{2,3})\\1(?=[はがをに])","$1");
+        return s.replaceAll("([ぁ-ヿ])\\1{3,}","$1$1").trim();
+    }
     static String translationInput(String s){
+        s=clean(s);
         if(s.matches("は[ー〜～]*い[。！!]?"))return "はい。";
         // A common homophone from short audio. Keep the original transcript untouched.
         return s.replaceAll("土所管(?=(?:へ|に|まで)(?:行|いき|向か|通))","図書館");
@@ -32,12 +43,14 @@ final class Japanese {
         if(left.endsWith("サイズは")&&right.matches("^(?:[SsMmLlＳＭＬ]|エス|エム|エル|ラージ|トール|スモール|レギュラー|大きい|小さい).*"))return true;
         if(left.matches(".*(?:お名前|ご用件|お支払い|お電話番号|お会計|何名様|お時間|ご予約)は")&&
             right.matches(".*(?:と申します|です|でお願いします|お願いします|ありません|あります)[。！]?$"))return true;
+        if(left.matches(".*(?:か|の|かな|でしょ|だよね)[？?]?$")&&right.matches("^(?:はい|いいえ|うん|いや|ええ|そう|まあ|ちょっと|大丈夫|わかった|ごめん|ありがとう|お願い).*"))return true;
         if(left.matches(".*(?:ですか|ますか|でしょうか|ませんか|なの|だっけ|だろうか|いいの|ですかね|ですよね)$")&&
             right.matches("^(?:はい|いいえ|うん|いや|そうです|もちろん|分かりません|わかりません|大丈夫|違います|ちょっと)[、。！？]?.*"))return true;
         return left.matches(".*(?:ですね|ですよね|ましたね|でしょうね|だよね|だったね|ですよ|だよ|たんだ)$")
             &&right.matches("^(?:お?名前は|サイズは|ご予約は|お支払いは|ところで|では[、。]|それでは|じゃあ|ありがとう|おはよう|お疲れ|よろしく|次は|どうして|いつから|どうやって|何時に|こちらで|そうです|そうですね).*");
     }
     static boolean continues(String left,String right){
+        if(right.matches("^(?:(?:よね|よ|ね|か|かな|かも|の|が|な|わ|じゃん)(?:[、。！？!?…」].*|$)|(?:けど|けれど|ので|のに|のです|んです|から|予定|つもり|ために|ことが).*)"))return true;
         if(left.matches("(?s).*(?:見る|行く|帰る|終わる|分かった|だよ|だね)$")
             &&right.matches("(?s)^(?:(?:よね|よ|ね|の|かな|かも|かもね|よな|ぞ|な|わ|じゃん)(?:[、。！？!?…」].*|$)|(?:けど|けれど|かもしれ|んだけど|のかな|ので).*)"))return true;
         return (left.matches("(?s).*(?:見る|行く|帰る|終わる)$")&&right.matches("^(?:から|ので|のに|のが|のは|のを|なら|けど|けれど|こと|ため|つもり|予定|前に|時|とき|まで|べき|んだ|んです|には|という|かどうか|ところ|そう|よう|のです|のか|と[言思決]).*"))

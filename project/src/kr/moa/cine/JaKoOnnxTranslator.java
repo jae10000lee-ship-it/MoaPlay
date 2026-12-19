@@ -24,8 +24,14 @@ final class JaKoOnnxTranslator implements TextTranslator {
     static volatile int loads;
     static volatile long verifyMs=-1,loadMs=-1,inferMs=-1;
     static String ms(long t){return t<0?"미측정":t+" ms";}
+    volatile String lastReason="not_ready";
+    static volatile int timeouts,loadTimeouts,noEos,repeated,special,exceptions;
+    public String reason(){return lastReason;}
+    private static synchronized void count(String s){
+        switch(s){case "timeout":timeouts++;break;case "load_timeout":loadTimeouts++;break;case "no_eos":noEos++;break;case "repeated":repeated++;break;case "special_token":special++;break;default:if(s.startsWith("exception:"))exceptions++;}
+    }
     static String diagnostics(){
-        return "ONNX 최근 측정값\n검증 "+ms(verifyMs)+" · 로드 "+ms(loadMs)+" ("+loads+"회)\n문장 추론 "+ms(inferMs)+" · 대기 포함\n이전 번역 재사용 "+hits+"회";
+        return "ONNX 최근 측정값\n검증 "+ms(verifyMs)+" · 로드 "+ms(loadMs)+" ("+loads+"회)\n문장 추론 "+ms(inferMs)+" · 큐 대기 제외\n이전 번역 재사용 "+hits+"회\n폴백 사유 · 타임아웃 "+timeouts+" · EOS없음 "+noEos+" · 반복 "+repeated+" · 특수토큰 "+special+" · 로드대기 "+loadTimeouts+" · 예외 "+exceptions;
     }
     long inferenceLimit,loadLimit;
     Runnable download;
@@ -47,7 +53,7 @@ final class JaKoOnnxTranslator implements TextTranslator {
     private long setup;
     long lastMillis;
     JaKoOnnxTranslator(File dir,Status status,Cancel cancel,boolean live,boolean autoDownload){
-        inferenceLimit=live?1500:8000;loadLimit=live?350:15000;this.dir=dir;this.status=status;this.cancel=cancel;this.live=live;this.autoDownload=autoDownload;
+        inferenceLimit=live?2500:10000;loadLimit=live?1500:15000;this.dir=dir;this.status=status;this.cancel=cancel;this.live=live;this.autoDownload=autoDownload;
     }
     public long setupMillis(){return setup;}
     private synchronized void abort(){
@@ -76,6 +82,21 @@ final class JaKoOnnxTranslator implements TextTranslator {
         }finally{if(f!=loading&&!f.isDone()){f.cancel(true);abort();}}
     }
     public String translate(String lang,String text)throws Exception{
+        lastReason="not_ready";
+        try{
+            String v=runSentence(lang,text);
+            if(stopped())lastReason="canceled";
+            else if(v!=null&&!"cache".equals(lastReason))lastReason="ok";
+            return v;
+        }catch(Exception|LinkageError|OutOfMemoryError e){
+            Throwable t=e instanceof ExecutionException?e.getCause():e;
+            String m=String.valueOf(t.getMessage());
+            lastReason=stopped()||t instanceof InterruptedException?"canceled":t instanceof TimeoutException?(initialized?"timeout":"load_timeout"):
+                m.equals("special")?"special_token":m.matches("tokens|words|input")?"too_long":"exception:"+t.getClass().getSimpleName();
+            return null;
+        }finally{count(lastReason);}
+    }
+    private String runSentence(String lang,String text)throws Exception{
         if(!"ja".equals(lang)||stopped())return null;
         warm();
         if(loading==null||!JaKoPack.ready(dir)){
@@ -96,11 +117,13 @@ final class JaKoOnnxTranslator implements TextTranslator {
         try{return bounded(worker.submit(()->{load(dir);
             JaKoPack.check(this::stopped);
             String value=translations.get(text);
-            if(value!=null){hits++;return value;}
-            value=infer(text);
+            if(value!=null){hits++;lastReason="cache";return value;}
+            long t0=System.nanoTime();
+            try{value=infer(text,t0+inferenceLimit*1000000L);}
+            finally{inferMs=(System.nanoTime()-t0)/1000000;}
             if(value!=null&&!stopped())translations.put(text,value);
-            return value;}),inferenceLimit);}
-        finally{inferMs=lastMillis=(System.nanoTime()-start)/1000000;}
+            return value;}),inferenceLimit+(live?2000:30000));}
+        finally{lastMillis=(System.nanoTime()-start)/1000000;}
     }
     // Only the cache worker touches shared handles. Loading outlives the requesting player.
     private static void load(File dir)throws Exception{
@@ -128,8 +151,8 @@ final class JaKoOnnxTranslator implements TextTranslator {
         cached=key;loads++;loadMs=(System.nanoTime()-started)/1000000;
         }finally{if(cached==null)evict();}
     }
-    private String infer(String text)throws Exception{
-        long[] ids=tokens.encode(Japanese.translationInput(text)),mask=new long[ids.length];Arrays.fill(mask,1);
+    private String infer(String text,long deadline)throws Exception{
+        long[] ids=tokens.encode(text),mask=new long[ids.length];Arrays.fill(mask,1);
         try(OrtSession.RunOptions run=new OrtSession.RunOptions()){
             synchronized(this){current=run;}
             try{
@@ -138,13 +161,14 @@ final class JaKoOnnxTranslator implements TextTranslator {
                     OnnxTensor m=OnnxTensor.createTensor(env,new long[][]{mask})){
                     Map<String,OnnxTensor> in=new HashMap<>();in.put("input_ids",x);in.put("attention_mask",m);
                     try(OrtSession.Result out=encoder.run(in,run)){
-                        return decode((OnnxTensor)out.get("last_hidden_state").get(),run,Math.min(256,ids.length*3+20));
+                        return decode((OnnxTensor)out.get("last_hidden_state").get(),run,Math.min(256,ids.length*3+20),text,ids.length,deadline);
                     }
                 }
             }finally{synchronized(this){current=null;}}
         }
     }
-    private String decode(OnnxTensor hidden,OrtSession.RunOptions run,int limit)throws Exception{
+    private String decode(OnnxTensor hidden,OrtSession.RunOptions run,int limit,String source,int length,long deadline)throws Exception{
+        DecodePolicy policy=new DecodePolicy();
         StringBuilder result=new StringBuilder();
         Map<String,OnnxTensor> inputs=new HashMap<>();inputs.put("encoder_hidden_states",hidden);
         // Exported decoder_start_token_id and EOS are both 1. The first branch ignores dummy KV.
@@ -155,6 +179,7 @@ final class JaKoOnnxTranslator implements TextTranslator {
             OnnxTensor cached=OnnxTensor.createTensor(env,new boolean[]{true})){
             for(int step=0;step<limit;step++){
                 JaKoPack.check(this::stopped);
+                if(System.nanoTime()>deadline)throw new TimeoutException();
                 inputs.put("use_cache_branch",past==null?first:cached);
                 for(int i=0;i<24;i++){
                     String suffix=(i/2)+(i%2==0?".key":".value");
@@ -167,19 +192,17 @@ final class JaKoOnnxTranslator implements TextTranslator {
                     past=next;
                 }
                 FloatBuffer logits=((OnnxTensor)past.get("logits").get()).getFloatBuffer();
-                float best=Float.NEGATIVE_INFINITY;token=-1;
-                for(int i=0;i<51200;i++){
-                    float score=logits.get(i);
-                    if(score>best){best=score;token=i;}
-                }
-                if(token<0)return null;
+                if(System.nanoTime()>deadline)throw new TimeoutException();
+                token=policy.pick(logits,step,length);
+                if(token<0){lastReason="special_token";return null;}
                 if(token==1){
                     String s=result.toString().trim();
-                    return s.isEmpty()||s.matches("(?s).*(.{3,24})\\1{3,}.*")?null:s;
+                    lastReason=DecodePolicy.check(source,s,policy.sum/(step+1));
+                    return "ok".equals(lastReason)?s:null;
                 }
                 result.append(tokens.piece(token));
             }
-            return null; // Never publish a truncated sequence without EOS.
+            lastReason="no_eos";return null; // Never publish a truncated sequence without EOS.
         }finally{if(past!=null)past.close();}
     }
     private static void release(AutoCloseable item){

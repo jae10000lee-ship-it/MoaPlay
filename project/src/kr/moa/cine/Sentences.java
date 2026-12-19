@@ -11,7 +11,8 @@ final class Sentences {
     static boolean finished(String s,String lang){
         if(terminal(s))return true;
         if(!"ja".equals(lang))return false;
-        return s.matches("(?s).*(?:です|ました|でした|ません|ください|ましょう|ます|ますか|ですか|ありがとう|ございます|どうぞ|そうだね)$")
+        if(s.matches("(?s).*(?:て|で|から|けど|けれど|が|に|を|は|と|ば|なら|より|のに|ので|って|という|ような|ように|ほど|まで|だけ|とか|し)$")&&!s.equals("もしもし"))return false;
+        return s.matches("(?s).*(?:だ|た|る|い|ない|なかった|する|した|くる|きた|かな|かも|よね|だよね|じゃん|の|わ|よ|ね|な|か|っけ|でしょ|だろ|です|ました|でした|ません|ください|ましょう|ます|ますか|ですか|ありがとう|ございます|どうぞ|そうだね)$")
             ||s.matches("(?:はい|はーい|ええ|いいえ|うん|ああ|すみません|こんにちは|もしもし)");
     }
     static class Group {
@@ -24,7 +25,8 @@ final class Sentences {
             if(!Objects.equals(language,lang)||c.a-b>=PAUSE||c.a<b-100||c.b-a>24000)return false;
             boolean particle="ja".equals(lang)&&text.matches("(?s).*(?:ます|です|ません|ました|でした)$")
                 &&c.text.matches("^(?:か|よ|ね|よね|けど|が|ので)(?:[、。！？!?].*|$)");
-            if(finished(text,lang)&&!particle)return false;
+            if(terminal(text))return false;
+            if(finished(text,lang)&&!particle&&!("ja".equals(lang)&&Japanese.continues(text,c.text)))return false;
             if("ja".equals(lang)&&Japanese.turn(text,c.text))return false;
             if(length(text)+length(c.text)>185)return false;
             if("ja".equals(lang)&&text.matches("(?s).*(?:行く|帰る|終わる|見る|分かった|だよ|だね)$")&&!Japanese.continues(text,c.text))return false;
@@ -39,7 +41,7 @@ final class Sentences {
             if(translated==null){out.addAll(parts);return;}
             String remain=translated.trim();
             // Prefer one readable cue over flashing several short fragments.
-            if(parts.size()==1||length(remain)<parts.size()*6||b-a<parts.size()*720L){
+            if(parts.size()!=2||length(remain)<parts.size()*10||b-a<parts.size()*900L){
                 out.add(new Cue(a,b,remain));return;
             }
             int weight=0;for(Cue c:parts)weight+=length(c.text);
@@ -53,7 +55,7 @@ final class Sentences {
                 int k=boundary(remain,target,Math.max(3,target-5),Math.min(n-3,target+5));
                 int pos=remain.codePointBefore(k);
                 if(!Character.isWhitespace(pos)&&!Character.isWhitespace(remain.codePointAt(k))&&
-                    "。！？，、,.!?".indexOf(pos)<0&&n<=56)continue;
+                    "。！？，、,.!?".indexOf(pos)<0)continue;
                 String before=remain.substring(0,k).trim(),after=remain.substring(k).trim();
                 if(length(before)<3||length(after)<3)continue;
                 // Do not orphan a Korean numeral/counter or break within a menu item.
@@ -93,7 +95,7 @@ final class Sentences {
         }
         if(!last&&!groups.isEmpty()){
             Group g=groups.get(groups.size()-1);
-            boolean softEnd="ja".equals(g.lang)&&g.text.matches("(?s).*(?:ます|です|ません|ました|でした)$");
+            boolean softEnd="ja".equals(g.lang)&&!terminal(g.text);
             if(!rows.isEmpty()&&edge-g.b<PAUSE&&(!finished(g.text,g.lang)||softEnd)&&length(g.text)<150)
                 pending=groups.remove(groups.size()-1);
         }

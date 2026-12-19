@@ -77,6 +77,7 @@ public class Faults {
                 try{tokens.encode("猫".repeat(511));throw new AssertionError();}catch(IOException expected){}
             }
             fallback(dir,true,"猫".repeat(511));
+            int beforeTimeout=JaKoOnnxTranslator.timeouts,beforeLoad=JaKoOnnxTranslator.loadTimeouts;
             int scans=JaKoPack.scans,loads=JaKoOnnxTranslator.loads,hits=JaKoOnnxTranslator.hits;
             for(int seek=0;seek<3;seek++){
                 Backup backup=new Backup();
@@ -84,11 +85,12 @@ public class Faults {
                 ja.warm();
                 try(CaptionTranslator tr=new CaptionTranslator("ko",msg->{},()->false,ja,backup)){
                     ArrayList<Cue> list=new ArrayList<>();
-                    ja.loadLimit=0;list.add(new Cue(0,800,"最初です。"));tr.apply(list,"ja");check(backup.n==1);
-                    ja.loadLimit=5000;ja.inferenceLimit=1;list.clear();list.add(new Cue(800,2000,"明日の朝9時に公園で会いましょう。"));tr.apply(list,"ja");check(backup.n==2);
+                    ja.loadLimit=0;list.add(new Cue(0,800,"最初です。"));tr.apply(list,"ja");check(backup.n==1&&ja.reason().equals("load_timeout"));
+                    ja.loadLimit=5000;ja.inferenceLimit=1;list.clear();list.add(new Cue(800,2000,"明日の朝9時に公園で会いましょう。"));tr.apply(list,"ja");check(backup.n==2&&ja.reason().equals("timeout"));
                     ja.inferenceLimit=4000;list.clear();list.add(new Cue(2000,4000,"こんにちは。"));tr.apply(list,"ja");check(backup.n==2&&tr.directCount==1&&tr.usage().contains("혼합"));
                 }
             }
+            check(JaKoOnnxTranslator.timeouts==beforeTimeout+3&&JaKoOnnxTranslator.loadTimeouts==beforeLoad+3);
             check(JaKoOnnxTranslator.loads==loads&&JaKoPack.scans==scans);
             check(JaKoOnnxTranslator.hits==hits+3);
             JaKoOnnxTranslator.trim();

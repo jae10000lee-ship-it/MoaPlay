@@ -45,6 +45,7 @@ public final class Direct extends Engine {
             if(first<0)first=(System.nanoTime()-started)/1000000;
             lines=Math.max(lines,c.text.split("\n").length);
             if(c.a<end||c.b<=c.a||c.b>t||lines>2||c.text.isEmpty())throw new AssertionError(c.text);
+            if(c.text.matches("(?s).*(.{3,24})\\1{3,}.*"))throw new AssertionError("repeated");
             System.out.println("CUE "+c.a+" "+c.b+" "+c.text.replace('\n','/'));
             end=c.b;count++;
         }

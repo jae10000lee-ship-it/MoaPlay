@@ -48,6 +48,22 @@ with tempfile.TemporaryDirectory() as temp:
   truth(rows.size()==1&&rows.get(0).a==42&&rows.get(0).b==1700);return rows.get(0).text;
  }
  public static void main(String[] args)throws Exception{
+ TranslationLog.init(new java.io.File(TranslatorCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+ OnlineTranslator net=new OnlineTranslator(1,"test","",0,java.util.Collections.emptyMap(),()->false);
+ net.transport=(url,auth,body)->{
+   org.json.JSONObject obj=new org.json.JSONObject(body);
+   truth(obj.length()==4&&obj.getJSONArray("text").getString(0).equals("今")&&obj.getString("context").equals("前")&&!body.contains("test"));
+   return new org.json.JSONObject().put("translations",new org.json.JSONArray().put(new org.json.JSONObject().put("text","지금"))).toString();
+ };
+ truth("지금".equals(net.translate("ja","今","前")));
+ net.transport=(url,auth,body)->{throw new java.net.SocketTimeoutException();};
+ try(CaptionTranslator routed=new CaptionTranslator("ko",m->{},()->false,new Primary(),new Primary())){
+    routed.online=net;routed.llm=new Primary();
+    truth(use(routed,"ja","最初の発話").equals("직접 번역")&&routed.llmCount==1&&routed.onlineCount==0);
+    truth(use(routed,"ja","次の発話").equals("직접 번역")&&routed.context().contains("最初の発話"));
+    use(routed,"ja","三番目の発話");truth(!routed.context().contains("最初の発話")&&routed.context().length()<=400);
+    truth(TranslationLog.dump(200000).contains("online:timeout > llm:ok"));
+ }
  Primary p=new Primary();boolean[] stop={false};
  MlKitTranslator fallback=new MlKitTranslator("ko",m->{},()->stop[0],false);
  try(CaptionTranslator direct=new CaptionTranslator("ko",m->{},()->stop[0],p,fallback)){
@@ -55,6 +71,8 @@ with tempfile.TemporaryDirectory() as temp:
   for(String word:"missing error late load blank".split(" "))truth(use(direct,"ja",word).equals("ja."+word));
   truth(use(direct,"ja","timeout").equals("timeout")&&use(direct,"ja","empty").equals("empty")&&direct.originals==2);
   truth(use(direct,"ja","again").equals("직접 번역"));
+  truth(TranslationLog.dump(200000).contains("mlkit:timeout"));
+  System.out.println("PASS mock HTTP payload and reason log");
   int prior=p.calls;truth(use(direct,"en","hi").equals("en.hi")&&p.calls==prior);
   direct.personal=JaKoPhrases.parse("はい = 예.");
   java.util.ArrayList<Subs.Cue> emitted=new java.util.ArrayList<>(), queue=new java.util.ArrayList<>();
@@ -91,12 +109,11 @@ with tempfile.TemporaryDirectory() as temp:
  joined.add(new Subs.Cue(0,1500,"明日は"));
  if(tr.window(joined,"ja",1500,false)!=0||!joined.isEmpty())throw new AssertionError("premature emission");
  joined.add(new Subs.Cue(1500,4300,"図書館に行きます。"));
- if(tr.window(joined,"ja",4300,true)!=4300||joined.size()!=2||joined.get(0).a!=0||
-    joined.get(0).b!=1500||joined.get(1).a!=1500||joined.get(1).b!=4300||
-    !(joined.get(0).text+" "+joined.get(1).text).equals("내일은 도서관에 가려고 합니다."))throw new AssertionError("group timing");
+ if(tr.window(joined,"ja",4300,true)!=4300||joined.size()!=1||joined.get(0).a!=0||joined.get(0).b!=4300||
+    !joined.get(0).text.equals("내일은 도서관에 가려고 합니다."))throw new AssertionError("group timing");
  System.out.println("PASS cross-window translation using a Korean fixture");
  tr.close();System.out.println("PASS mock language switches, unsupported codes, model timeout, empty result, single cue timeout and recovery");
  }}''')
  src=pathlib.Path('project/src/kr/moa/cine')
- subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-d',d,*d.glob('*.java'),*[src/(n+'.java') for n in ['Subs','Japanese','JaKoPhrases','Speech','Sentences','CaptionTranslator','TextTranslator','MlKitTranslator','JaKoPack']]],check=True)
- subprocess.run(['java','-cp',d,'kr.moa.cine.TranslatorCheck'],check=True)
+ subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp','build/onnx-qa/json.jar','-d',d,*d.glob('*.java'),*[src/(n+'.java') for n in ['Subs','Japanese','JaKoPhrases','Speech','Sentences','CaptionTranslator','TextTranslator','MlKitTranslator','JaKoPack','TranslationLog','OnlineTranslator','Prompts']]],check=True)
+ subprocess.run(['java','-cp',str(d)+':build/onnx-qa/json.jar','kr.moa.cine.TranslatorCheck'],check=True)

@@ -2,9 +2,12 @@
 set -eu
 cd "$(dirname "$0")"/..
 mkdir -p build/qa
-java -m jdk.compiler/com.sun.tools.javac.Main -d build/qa project/src/kr/moa/cine/{Engine,Subs,Japanese,JaKoPhrases,Speech,Sentences,CaptionStatus,Estimate}.java project/test/*.java
+java -m jdk.compiler/com.sun.tools.javac.Main -d build/qa project/src/kr/moa/cine/{Engine,DecodePolicy,Subs,Japanese,JaKoPhrases,Speech,Sentences,CaptionStatus,Estimate}.java project/test/*.java
 java -cp build/qa kr.moa.cine.SubsTest
 java -cp build/qa kr.moa.cine.Regression
+mkdir -p build/onnx-qa
+if [[ ! -s build/onnx-qa/json.jar ]];then curl -fLsS https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o build/onnx-qa/json.jar;fi
+echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  build/onnx-qa/json.jar" | sha256sum -c -
 python3 project/test/translator-test.py
 if [[ "${1:-}" == full ]];then
  bash project/engines.sh host

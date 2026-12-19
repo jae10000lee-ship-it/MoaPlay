@@ -10,6 +10,7 @@ ML=$PWD/build/ml/out
 ORT=$PWD/tools/ort
 (cd downloads && sha256sum -c ../project/dependencies.sha256)
 bash project/morph.sh "$ABI"
+bash project/llama.sh "$ABI"
 python3 project/ml.py
 test -f "$ML/translate.jar"
 mkdir -p "$B"/{gen,dex,java,lib/$ABI,assets}
@@ -26,9 +27,10 @@ java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -Xlint:-option
 java -m jdk.jartool/sun.tools.jar.Main --create --file "$B/app.jar" -C "$B/java" .
 "$T/d8" --min-api 26 --release --lib "$API" --output "$B/dex" "$AAR/classes.jar" "$ORT/classes.jar" "$B/app.jar" "$ML"/*.jar
 cp "$ORT/jni/$ABI"/*.so "$ML/translate/jni/$ABI"/*.so "$AAR/jni/$ABI"/*.so build/$ABI/*.so "$B/lib/$ABI/"
+rm -f "$B/lib/$ABI/libmoaprobe.so"
 tools/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$B/lib/$ABI/"*.so
 cp project/assets/* downloads/ggml-base-q5_1.bin "$B/assets/"
-cat downloads/ort-LICENSE downloads/ort-ThirdPartyNotices.txt tools/mecab-0.996/BSD "$ML"/*/third_party_licenses.txt > "$B/assets/SDK-LICENSES.txt"
+cat tools/llama/LICENSE downloads/ort-LICENSE downloads/ort-ThirdPartyNotices.txt tools/mecab-0.996/BSD "$ML"/*/third_party_licenses.txt > "$B/assets/SDK-LICENSES.txt"
 cp "$B/res.apk" "$B/raw.apk"
 python3 - "$ML" "$B/raw.apk" <<'PACK'
 from pathlib import Path

@@ -22,18 +22,31 @@ final class CaptionTranslator implements AutoCloseable {
     CaptionTranslator(String target,Status status,Cancel cancel,TextTranslator primary,TextTranslator backup){
         this.target=target;this.status=status;this.cancel=cancel;this.primary=primary;this.backup=backup;
     }
-    private String attempt(TextTranslator tr,Sentences.Group g){
-        if(cancel.stopped()||tr==null)return null;
+    TextTranslator online,llm;
+    int onlineCount,llmCount;
+    String fileHash="";
+    final Deque<String> history=new ArrayDeque<>();
+    String context(){
+        String v=String.join("\n",history);
+        return v.length()>400?v.substring(v.length()-400):v;
+    }
+    String attempt(TextTranslator tr,String name,String input,Sentences.Group g,StringBuilder trace){
+        if(tr==null||cancel.stopped())return null;
+        if(trace.length()>0)trace.append(" > ");
+        trace.append(name).append(':');
         try{
-            String v=tr.translate(g.lang,g.text);
-            if(v!=null&&!v.trim().isEmpty())return v.trim().replaceAll("\\s+"," ");
-        }catch(Exception|LinkageError|OutOfMemoryError ignored){}
-        return null;
+            String v=tr.translate(g.lang,input,context());
+            boolean empty=v==null||v.trim().isEmpty();
+            trace.append(empty&&"ok".equals(tr.reason())?"empty":tr.reason());
+            return empty?null:v.trim().replaceAll("\\s+"," ");
+        }catch(Exception|LinkageError|OutOfMemoryError e){trace.append("exception:").append(e.getClass().getSimpleName());return null;}
     }
     final Sentences sentences=new Sentences();
     long latest;
     String usage(){
         String model=directCount>0&&backupCount>0?"혼합 ONNX + ML Kit":directCount>0?"ONNX":backupCount>0?"ML Kit":"";
+        if(llmCount>0)model="LLM "+llmCount+" "+model;
+        if(onlineCount>0)model="온라인 "+onlineCount+" "+model;
         if(phraseCount>0)return model.isEmpty()?"회화 사전":model+" + 사전";
         return model.isEmpty()?engine:model;
     }
@@ -48,22 +61,33 @@ final class CaptionTranslator implements AutoCloseable {
         for(Sentences.Group g:groups){
             if(cancel.stopped())break;
             if(target==null||target.equals("auto")||target.equals(g.lang)){
-                rows.add(new Cue(g.a,g.b,g.text));continue;
+                history.clear();rows.add(new Cue(g.a,g.b,g.text));continue;
             }
             boolean pair="ja".equals(g.lang)&&"ko".equals(target);
-            String text=pair?JaKoPhrases.lookup(g.text,personal,assist):null;
-            if(text!=null){phraseCount++;engine="회화 사전";}
+            if(!pair)history.clear();
+            long start=System.nanoTime();
+            StringBuilder trace=new StringBuilder();
+            String input=pair?Japanese.translationInput(g.text):g.text;
+            String text=pair?JaKoPhrases.lookup(g.text,personal,false):null;
+            String used="original";
+            if(pair&&text==null&&(text=attempt(online,"online",input,g,trace))!=null){onlineCount++;used="online";engine="온라인";}
+            else if(pair&&text==null&&(text=attempt(llm,"llm",input,g,trace))!=null){llmCount++;used="llm";engine="LLM";}
             else{
-                text=pair?attempt(primary,g):null;
-                if(text!=null){directCount++;engine="일한 ONNX";}
-                else if(!cancel.stopped()){
-                    text=attempt(backup,g);
-                    if(text!=null){backupCount++;engine="ML Kit";}
+                if(pair&&text==null)text=JaKoPhrases.lookup(g.text,personal,assist);
+                if(text!=null){phraseCount++;used="phrase";engine="회화 사전";}
+                else{
+                    if(pair)text=attempt(primary,"onnx",input,g,trace);
+                    if(text!=null){directCount++;used="onnx";engine="일한 ONNX";}
+                    else if((text=attempt(backup,"mlkit",input,g,trace))!=null){backupCount++;used="mlkit";engine="ML Kit";}
                     else engine="원문 유지";
+                    if(pair&&assist)text=JaKoPhrases.polish(g.text,text);
                 }
-                if(pair&&assist)text=JaKoPhrases.polish(g.text,text);
             }
-            setupMs=backup.setupMillis()+(primary==null?0:primary.setupMillis());
+            if(!cancel.stopped()){
+                TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,g.text,text==null?g.text:text);
+                if(pair&&text!=null){if(history.size()==2)history.removeFirst();history.addLast(g.text+"\n"+text);}
+            }
+            setupMs=(llm==null?0:llm.setupMillis())+backup.setupMillis()+(primary==null?0:primary.setupMillis());
             if(cancel.stopped())break;
             if(text==null)originals+=g.parts.size();
             int before=rows.size();
@@ -82,6 +106,6 @@ final class CaptionTranslator implements AutoCloseable {
         return sentences.pending==null?edge:sentences.pending.a;
     }
     public void close(){
-        try{if(primary!=null)primary.close();}finally{backup.close();}
+        for(TextTranslator t:new TextTranslator[]{online,llm,primary,backup})if(t!=null)try{t.close();}catch(RuntimeException ignored){}
     }
 }

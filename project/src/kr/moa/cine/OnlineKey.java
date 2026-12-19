@@ -1,0 +1,38 @@
+package kr.moa.cine;
+import android.content.SharedPreferences;
+import android.security.keystore.*;
+import android.util.Base64;
+import java.security.*;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import java.util.Map;
+import static java.nio.charset.StandardCharsets.UTF_8;
+final class OnlineKey {
+    static final String ALIAS="moa.online19";
+    static Key key()throws Exception{
+        KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
+        if(store.containsAlias(ALIAS))return store.getKey(ALIAS,null);
+        KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");
+        gen.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+        return gen.generateKey();
+    }
+    static void save(SharedPreferences p,int provider,String secret,String project)throws Exception{
+        if(secret.isEmpty()||provider==0&&!project.matches("[a-zA-Z0-9-]+"))throw new IllegalArgumentException();
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
+        c.updateAAD((provider+"/"+project).getBytes(UTF_8));
+        p.edit().putString("onlineIV",Base64.encodeToString(c.getIV(),2)).putString("onlineSecret",Base64.encodeToString(c.doFinal(secret.getBytes(UTF_8)),2))
+            .putInt("provider19",provider).putString("project19",project).putBoolean("online19",true).apply();
+    }
+    static TextTranslator open(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> dict){
+        if(!p.getBoolean("online19",false))return null;
+        try{
+            int provider=p.getInt("provider19",0);String id=p.getString("project19","");
+            String cipher=p.getString("onlineSecret","");
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,Base64.decode(p.getString("onlineIV",""),2)));
+            c.updateAAD((provider+"/"+id).getBytes(UTF_8));
+            return new OnlineTranslator(provider,new String(c.doFinal(Base64.decode(cipher,2)),UTF_8),id,p.getInt("talk18",0),dict,
+                ()->cancel.stopped()||!p.getBoolean("online19",false)||!cipher.equals(p.getString("onlineSecret","")));
+        }catch(Exception e){return null;}
+    }
+}

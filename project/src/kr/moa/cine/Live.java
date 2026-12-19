@@ -43,6 +43,7 @@ final class Live {
             int rc=7;
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);
                 CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled)){
+                tr.fileHash=id(uri.toString()).substring(0,8);
                 String path=(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();
                 phase="인식 중";
                 tr.partial=(out,edge)->{

@@ -170,7 +170,7 @@ struct Job {
         int window=n+(overlap?min(8000,(int)pcm.size()-n):0);
         overlap=false;
         if(n>=4000 && energy*4/n>0.0000005){
-            firstVoice=false;
+            bool openingVoice=firstVoice;firstVoice=false;
             // Keep 320 ms of trailing silence. Preserve timestamps and advance the full input clock.
             if(ja()&&!precise){
                 int end=window;
@@ -180,6 +180,7 @@ struct Job {
             auto p=whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
             p.n_threads=4;p.language=language.c_str();p.no_context=true; // clear the cached decoder history before adding explicit context
             string prompt;
+            if(openingVoice&&language=="ja"&&tail.empty()){prompt="日本語の字幕です。句読点を付けて漢字で書きます。";p.initial_prompt=prompt.c_str();p.n_max_text_ctx=48;}
             if(lastSpoken>=0 && base/16-lastSpoken<650 && !tail.empty()){
                 prompt=tail;
                 p.initial_prompt=prompt.c_str();
@@ -202,8 +203,9 @@ struct Job {
                 int frames=((window+319)/320+64+31)/32*32;
                 p.audio_ctx=min(live?512:1500,max(live?256:384,frames));
             }
-            p.greedy.best_of=precise?2:1;
-            p.temperature_inc=precise?0.5f:0.75f;
+            if(!live&&precise&&ja()){p.strategy=WHISPER_SAMPLING_BEAM_SEARCH;p.beam_search.beam_size=3;}
+            p.greedy.best_of=precise?3:1;
+            p.temperature_inc=precise?0.4f:0.5f;
             p.suppress_nst=true;p.abort_callback=aborted;
             if(whisper_full(ctx,p,pcm.data(),window)!=0)return canceled?1:6;
             if(canceled)return 1;

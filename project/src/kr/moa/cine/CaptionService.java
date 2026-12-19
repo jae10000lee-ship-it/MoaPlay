@@ -38,9 +38,19 @@ public final class CaptionService extends Service {
         }
         CaptionTranslator tr=new CaptionTranslator(target,status,cancel,direct,new MlKitTranslator(target,status,cancel,live));
         SharedPreferences settings=context.getSharedPreferences("moa",MODE_PRIVATE);
+        TranslationLog.init(context.getFilesDir());
         tr.assist=settings.getBoolean("phrases18",true);
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
+        if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang)))tr.online=OnlineKey.open(settings,cancel,tr.personal);
+        if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))&&"llm".equals(settings.getString("engine18","onnx"))){
+            File dir=LlamaPack.directory(context.getNoBackupFilesDir());
+            if(LlamaPack.ready(dir))tr.llm=new LlamaTranslator(dir,settings.getInt("talk18",0),tr.personal,cancel,status);
+        }
         return tr;
+    }
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(CaptionStatus.trim(level))LlamaTranslator.trim();
     }
     static class Work {
         final Uri uri; final long from,end; final String lang; final int track; final boolean careful,resume;
@@ -165,6 +175,7 @@ public final class CaptionService extends Service {
         File draft=partial(this,w.uri),dest=file(this,w.uri);
         try(ParcelFileDescriptor fd=openSource(this,w.uri);
             CaptionTranslator tr=translator(this,w.lang,w.target,false,msg->status(w,msg),()->w.stop)){
+            tr.fileHash=id(w.uri.toString()).substring(0,8);
             if(w.resume){
                 ArrayList<Cue> prior=Subs.load(draft);
                 prior.removeIf(c->c.b>w.from);
@@ -216,7 +227,7 @@ public final class CaptionService extends Service {
                 save(dest,w.copy());Subs.remove(draft);checkpoints(this,w.uri).edit().clear().apply();
                 getSharedPreferences("moa",MODE_PRIVATE).edit().remove(id(w.uri.toString())+"-delay").apply();
                 w.saved=true;}
-                w.message=(w.preview()?"미리보기 · 저장 안 함 ":"자막 ")+w.count+"개 완료"+(w.resume?" · 엔진 횟수는 재개 이후":"")+(tr.directCount>0?" · ONNX "+tr.directCount:"")+(tr.phraseCount>0?" · 사전 "+tr.phraseCount:"")+(tr.backupCount>0?" · ML Kit "+tr.backupCount:"")+(w.originals>0?" · 번역 불가 "+w.originals+"개 원문 유지":"");
+                w.message=(w.preview()?"미리보기 · 저장 안 함 ":"자막 ")+w.count+"개 완료"+(w.resume?" · 엔진 횟수는 재개 이후":"")+(tr.onlineCount>0?" · 온라인 "+tr.onlineCount:"")+(tr.llmCount>0?" · LLM "+tr.llmCount:"")+(tr.directCount>0?" · ONNX "+tr.directCount:"")+(tr.phraseCount>0?" · 사전 "+tr.phraseCount:"")+(tr.backupCount>0?" · ML Kit "+tr.backupCount:"")+(w.originals>0?" · 번역 불가 "+w.originals+"개 원문 유지":"");
             }else if(rc==1){
                 if(w.preview())w.message="미리보기 중지 · 기존 자막 유지";else if(w.count>0){checkpoint(w,draft);w.message="중지 · "+w.count+"개 임시 저장";}
                 else w.message="자막 생성을 중지했습니다.";

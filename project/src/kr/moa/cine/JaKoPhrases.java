@@ -174,6 +174,7 @@ final class JaKoPhrases {
     }
     static String polish(String source,String text){
         if(text==null)return null;
+        text=text.trim().replaceAll("\\s+"," ").replaceAll(" +([,.!?])","$1").replaceAll("[.]([!?])$","$1");
         if(source.matches(".*[0-9０-９].*"))text=preserveUnit(source,text);
         if(source.matches("^(?:すみません|すいません)[、,].*(?:どこ|何時|いくら|どちら|どの|どうやって).*"))
             text=text.replaceFirst("^(?:죄송합니다|미안합니다)[,.]?\\s*","실례지만, ");

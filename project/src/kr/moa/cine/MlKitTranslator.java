@@ -11,6 +11,8 @@ final class MlKitTranslator implements TextTranslator {
     final String target;
     final Status status;
     final Cancel cancel;
+    volatile String lastReason="not_ready";
+    public String reason(){return lastReason;}
     String source;
     Translator translator;
     Task<?> pending;
@@ -37,7 +39,7 @@ final class MlKitTranslator implements TextTranslator {
             if(lang==null)return false;
             if(lang.equals(source)&&translator!=null){
                 if(pending==null)return true;
-                if(!pending.isComplete())return false;
+                if(!pending.isComplete()){lastReason="not_ready";return false;}
                 await(pending,1);pending=null;return true;
             }
             close();
@@ -46,7 +48,7 @@ final class MlKitTranslator implements TextTranslator {
             pending=translator.downloadModelIfNeeded(new DownloadConditions.Builder().build());
             source=lang;
             try{await(pending,live?1:120);}
-            catch(TimeoutException e){if(live)return false;throw e;}
+            catch(TimeoutException e){lastReason="timeout";return false;}
             pending=null;
             return true;
         }catch(Exception|LinkageError e){
@@ -55,12 +57,14 @@ final class MlKitTranslator implements TextTranslator {
     }
     public long setupMillis(){return setupMs;}
     public String translate(String lang,String text)throws Exception{
-        if(!prepare(lang)||cancel.stopped())return null;
+        lastReason="unavailable";
+        if(cancel.stopped()){lastReason="canceled";return null;}
+        if(!prepare(lang)){if(cancel.stopped())lastReason="canceled";return null;}
         status.set("ML Kit 번역 중");
         try{
             String result=await(translator.translate(text),live||timeouts>=2?2:12);
-            timeouts=0;return result;
-        }catch(TimeoutException e){timeouts++;return null;}
+            timeouts=0;lastReason=result==null||result.trim().isEmpty()?"empty":"ok";return result;
+        }catch(TimeoutException e){timeouts++;lastReason="timeout";return null;}catch(InterruptedException e){lastReason="canceled";return null;}catch(Exception e){lastReason="unavailable";return null;}
     }
     public void close(){
         try{if(translator!=null)translator.close();}catch(Exception|LinkageError ignored){}

@@ -6,7 +6,7 @@ abstract class Engine {
     static {
         boolean used=false;
         try {
-            System.loadLibrary("moaprobe");
+            System.loadLibrary("moallm");
             if(canAccelerate()){ System.loadLibrary("moafast"); used=true; }
         } catch(UnsatisfiedLinkError ignored) {}
         if(!used) System.loadLibrary("moacaption");

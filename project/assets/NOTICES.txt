@@ -1,4 +1,14 @@
-모아플레이 1.8
+모아플레이 1.9
+선택 다운로드 음성 모델 Kotoba-Whisper v2.0 Q5_0 (Kotoba Technologies, Apache-2.0)
+https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml/tree/e3a0cf6a62b95911703cfb97d819292e058f12c3
+선택 다운로드 번역 모델 Tencent Hy-MT2-1.8B Q4_K_M (Apache-2.0)
+https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/tree/6c541cd9ceb0f6ae60efb2c29fb597a498203db1
+https://www.apache.org/licenses/LICENSE-2.0
+두 모델의 가중치는 배포 파일에 포함하지 않습니다.
+llama.cpp 및 ggml (MIT), 라이선스 전문은 SDK-LICENSES.txt에 있습니다.
+https://github.com/ggml-org/llama.cpp/tree/7b923e60af99239b876f33c192b736623ab573cf
+
+온라인 번역을 직접 켠 경우에 한해 자막 문장만 전송합니다. 문맥과 일치하는 용어가 포함될 수 있습니다. 선택한 제공자의 약관과 요금이 적용됩니다.
 기기에서 음성 인식과 ONNX 또는 Google ML Kit 번역을 수행합니다. 광고 SDK는 없습니다. 인터넷 권한은 모델 및 언어팩 다운로드와 SDK 통신에 사용됩니다. SDK가 진단 데이터를 전송할 수 있습니다.
 
 Japanese → Korean optional resources

@@ -6,6 +6,16 @@ import static kr.moa.cine.Subs.*;
 public class Regression {
     static void check(boolean v){if(!v)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
+        for(String[] pair:new String[][]{{"えーと、あのー、行く？","行く？"},{"私、私は","私は"},{"すごーーーーい！","すごーーい！"},{"まあ、そうだね","そうだね"},{"その本","その本"},{"うーん、無理だよ","無理だよ"}})check(Japanese.clean(pair[0]).equals(pair[1]));
+        check(DecodePolicy.check("何ですか","뭐예요",-2).equals("low_confidence"));
+        check(DecodePolicy.check("何ですか","뭐예요カ",0).equals("kana"));
+        check(DecodePolicy.check("駅","駅",0).equals("unchanged"));
+        check(DecodePolicy.check("駅","기차역입니다",0).equals("length_ratio"));
+        DecodePolicy dp=new DecodePolicy();
+        for(int n=0;n<5;n++)dp.ids[n]=2+n%3;
+        java.nio.FloatBuffer logits=java.nio.FloatBuffer.wrap(new float[]{0,1,4,5,10,2});
+        check(dp.pick(logits,5,3)==3&&logits.get(4)<-10000&&logits.get(3)<5);
+        System.out.println("PASS input cleaning x6, confidence gates x4, 3-gram and repetition penalty");
         check(!CaptionStatus.trim(20)&&!CaptionStatus.trim(5)&&!CaptionStatus.trim(40));
         check(CaptionStatus.trim(10)&&CaptionStatus.trim(15)&&CaptionStatus.trim(80));
         check(CaptionStatus.waitLabel(true,true,false,false,42).equals("오프라인 42%"));
@@ -70,12 +80,18 @@ public class Regression {
         check(Japanese.turn("大丈夫なの","うん、大丈夫"));
         check(!Japanese.turn("彼は何歳なの","か知りたい"));
         ArrayList<Cue> c=new ArrayList<>();
-        for(String[] pair:new String[][]{{"行く","よ"},{"分かった","けど"},{"だよ","ね"},{"見る","の？"},{"帰る","かな"},{"終わる","かも"}}){
+        for(String[] pair:new String[][]{{"行った","よ"},{"そうだ","ね"},{"見る","けど"},{"大きい","の？"},{"行く","よ"},{"分かった","けど"},{"だよ","ね"},{"見る","の？"},{"帰る","かな"},{"終わる","かも"}}){
             Sentences seq=new Sentences();
             check(seq.collect(Arrays.asList(new Cue(0,900,pair[0])),"ja",900,false).isEmpty());
             List<Sentences.Group> got=seq.collect(Arrays.asList(new Cue(950,1600,pair[1])),"ja",1600,true);
             check(got.size()==1&&got.get(0).text.equals(pair[0]+pair[1]));
             Japanese.add(c,0,900,pair[0]);Japanese.add(c,950,1600,pair[1]);check(c.size()==1);c.clear();
+        }
+        for(String[] x:new String[][]{{"行った","もう遅い"},{"どうかな","はい"},{"大きい","本を読む"},{"見たの","そうだよ"}})
+            check(new Sentences().collect(Arrays.asList(new Cue(0,900,x[0]),new Cue(920,1800,x[1])),"ja",1800,true).size()==2);
+        for(String tr:new String[]{"오늘은 도서관에 간다","가".repeat(30),"오늘은 이른 아침에 도서관으로 가려고 합니다."}){
+            Sentences.Group group=new Sentences.Group("ja");group.add(new Cue(0,1500,"今日の"));group.add(new Cue(1500,3000,"予定は"));
+            group.emit(c,tr);check(c.size()==(tr.startsWith("오늘은 이른")?2:1));c.clear();
         }
         String line="あ".repeat(28);
         c.add(new Cue(0,4000,line+"\n"+line));

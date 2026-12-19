@@ -26,9 +26,12 @@ download ggml-base-q5_1.bin https://huggingface.co/ggerganov/whisper.cpp/resolve
 download ort.aar https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/onnxruntime-android-1.22.0.aar
 download ort-LICENSE https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/LICENSE
 download ort-ThirdPartyNotices.txt https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/ThirdPartyNotices.txt
+download llama19.tgz https://codeload.github.com/ggml-org/llama.cpp/tar.gz/7b923e60af99239b876f33c192b736623ab573cf
 download mecab.tgz https://deb.debian.org/debian/pool/main/m/mecab/mecab_0.996.orig.tar.gz
 (cd downloads && sha256sum -c ../project/dependencies.sha256)
 unzip -qo downloads/ort.aar -d tools/ort
+mkdir -p tools/llama
+tar xzf downloads/llama19.tgz -C tools/llama --strip-components=1
 tar xzf downloads/mecab.tgz -C tools
 unzip -qo downloads/vlc.aar -d tools/vlc
 tar xf downloads/ffmpeg.tar.xz -C tools
