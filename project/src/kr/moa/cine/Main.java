@@ -232,7 +232,7 @@ public final class Main extends Ui implements Live.Listener {
         gap(copy,10);
         TextView titleText=put(copy,txt("일본어 영상에\n한국어 자막을",23,FG,true),MATCH_PARENT,WRAP_CONTENT);
         titleText.setShadowLayer(d(3),0,d(1),0x60000000);gap(copy,12);
-        TextView demo=put(copy,btn("내 표현 사전   ›",13,FG,0xa9333e55,22,()->lexicon(null)),WRAP_CONTENT,42);
+        TextView demo=put(copy,btn("▶   예제로 체험하기",13,FG,0xa9333e55,22,()->select(CaptionService.JAPAN)),WRAP_CONTENT,42);
         pad(demo,14,0,0);
         gap(main,12);
         LinearLayout quick=put(main,row(),MATCH_PARENT,55);
@@ -395,7 +395,7 @@ public final class Main extends Ui implements Live.Listener {
     void help(){
         Sheet s=new Sheet("모아플레이  1.8");
         s.desc("실시간 번역은 영상을 선택하면 바로 일본어 대사를 번역합니다. 자막 만들기는 전체 영상이나 1분 미리보기를 선택할 수 있습니다. 내 표현 사전과 회화 보정은 일한 번역 설정에서 관리하세요.");
-
+        s.option("한국어 자막 체험  ·  9초",false,()->select(CaptionService.SAMPLE));
         s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 영상 우선은 자막을 기다리지 않고 재생합니다. 끄거나 분석 범위 밖으로 이동하면 임시 결과가 사라지므로 필요하면 먼저 저장하세요.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n일본어 → 한국어는 사전 문구를 먼저 확인하고 나머지는 전용 ONNX 모델을 우선 사용합니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
         s.desc(JaKoOnnxTranslator.diagnostics());
         if(!prefs.getBoolean("direct15",true))s.option("ONNX 메모리 캐시 비우기",false,this::clearOnnx);
@@ -429,7 +429,12 @@ public final class Main extends Ui implements Live.Listener {
         try{startActivityForResult(i,code);}catch(ActivityNotFoundException e){toast("기본 파일 앱을 열 수 없습니다.");}
     }
     void select(Uri u){
-        if(CaptionService.JAPAN.equals(u)||CaptionService.SAMPLE.equals(u)){pick(JP_LIVE);return;}
+        if(CaptionService.JAPAN.equals(u)){
+            prefs.edit().remove(id(u.toString())+"-pos").apply();
+            requestOpen(u,"일본어 실시간 번역 체험",0,false,0,JP_LIVE);
+            return;
+        }
+        if(CaptionService.SAMPLE.equals(u)){open(u,"한국어 자막 체험");return;}
         if(u==null||!"content".equals(u.getScheme())){toast("내 파일에서 영상을 선택해 주세요.");if(data==null)home();return;}
         open(u,null);
     }

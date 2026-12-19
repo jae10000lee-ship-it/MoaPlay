@@ -41,7 +41,7 @@ with zipfile.ZipFile(sys.argv[2],"a") as out:
      out.writestr(item,z.read(item))
 PACK
 (cd "$B/dex" && zip -q "$B/raw.apk" classes*.dex)
-(cd "$B" && zip -qr -3 raw.apk lib assets/NOTICES.txt assets/SDK-LICENSES.txt && zip -q -0 raw.apk assets/ggml-base-q5_1.bin)
+(cd "$B" && zip -qr -3 raw.apk lib assets/NOTICES.txt assets/SDK-LICENSES.txt && zip -q -0 raw.apk assets/ggml-base-q5_1.bin assets/sample.mp4 assets/japanese.mp4)
 "$T/zipalign" -f -P 16 4 "$B/raw.apk" "$B/aligned.apk"
 if [[ ! -e build/owner.p12 ]]; then
  umask 077
