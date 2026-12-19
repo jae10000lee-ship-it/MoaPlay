@@ -221,7 +221,10 @@ public final class Main extends Ui implements Live.Listener {
         put(bar,glyph("info",SUB,23,"사용법과 앱 정보",this::help),42,44);
         homeJob=put(main,btn("",14,MINT,0xff133534,14,()->{Work w=CaptionService.current;if(w!=null)select(w.uri);}),MATCH_PARENT,46);
         homeJob.setVisibility(View.GONE);gap(main,10);
-        FrameLayout hero=put(main,new FrameLayout(this),MATCH_PARENT,WRAP_CONTENT);
+        // A fill-viewport ScrollView may pass the full remaining height to a background view.
+        // Fix the illustration height while leaving room for the system font scale.
+        int heroHeight=188+Math.round(99*Math.max(0f,getResources().getConfiguration().fontScale-1f));
+        FrameLayout hero=put(main,new FrameLayout(this),MATCH_PARENT,heroHeight);
         hero.setBackground(box(CARD,23));hero.setClipToOutline(true);hero.setMinimumHeight(d(182));
         layer(hero,new Dusk(this),MATCH_PARENT,MATCH_PARENT,CENTER);
         LinearLayout copy=layer(hero,col(),MATCH_PARENT,WRAP_CONTENT,START|CENTER_VERTICAL);pad(copy,20,18,16);
