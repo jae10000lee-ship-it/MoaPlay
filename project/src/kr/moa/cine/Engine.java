@@ -1,0 +1,70 @@
+package kr.moa.cine;
+import java.util.ArrayList;
+import java.util.concurrent.*;
+abstract class Engine {
+    private static native boolean canAccelerate();
+    static {
+        boolean used=false;
+        try {
+            System.loadLibrary("moaprobe");
+            if(canAccelerate()){ System.loadLibrary("moafast"); used=true; }
+        } catch(UnsatisfiedLinkError ignored) {}
+        if(!used) System.loadLibrary("moacaption");
+    }
+    static native void interrupt(boolean cancel);
+    static native void interruptLive(boolean cancel);
+    native int analyze(int fd,String model,String language,int track,long from,long until,boolean careful);
+    // The recognizer may start exactly one window ahead of translation. Deliver every callback
+    // in order on a single consumer, and join it before flushing or releasing the model.
+    private static final class Relay extends Engine {
+        final Engine sink;
+        final ExecutorService reader=Executors.newSingleThreadExecutor(r->new Thread(r,"Moa-sentences"));
+        ArrayList<Runnable> events=new ArrayList<>();
+        Future<?> pending;
+        Throwable failure;
+        Relay(Engine receiver){sink=receiver;}
+        void join(){
+            if(pending==null)return;
+            boolean interrupted=false;
+            for(;;)try{pending.get();break;}
+            catch(InterruptedException e){interrupted=true;}
+            catch(ExecutionException e){failure=e.getCause();break;}
+            pending=null;
+            if(interrupted)Thread.currentThread().interrupt();
+        }
+        void onLanguage(String code){events.add(()->sink.onLanguage(code));}
+        void onText(long a,long b,byte[] bytes){events.add(()->sink.onText(a,b,bytes));}
+        void onProgress(long pos,long total){
+            join();
+            if(failure!=null)throw new IllegalStateException(failure);
+            ArrayList<Runnable> ready=events;
+            events=new ArrayList<>();
+            pending=reader.submit(()->{
+                for(Runnable e:ready)e.run();
+                sink.onProgress(pos,total);
+            });
+        }
+        void finish(){
+            join();reader.shutdown();
+            if(failure!=null)throw new IllegalStateException(failure);
+        }
+    }
+    boolean flushing;
+    int transcribe(int fd,String model,String language,int track,long start,long end,boolean careful,java.util.function.LongSupplier flushAt){
+        int rc;
+        if(language.matches("(live/)?(ja|auto)")&&Runtime.getRuntime().availableProcessors()>=4){
+            Relay r=new Relay(this);
+            try{rc=r.analyze(fd,model,language,track,start,end,careful);}
+            finally{r.finish();}
+        }else rc=analyze(fd,model,language,track,start,end,careful);
+        long at=flushAt.getAsLong();
+        if(rc==0&&at>0){
+            flushing=true;
+            onProgress(at,at);
+        }
+        return rc;
+    }
+    void onLanguage(String code){}
+    abstract void onProgress(long position,long total);
+    abstract void onText(long from,long to,byte[] text);
+}

@@ -1,0 +1,1351 @@
+package kr.moa.cine;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.media.AudioManager;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.MediaMetadataRetriever;
+import android.net.Uri;
+import android.os.*;
+import android.provider.OpenableColumns;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.widget.*;
+import android.text.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.nio.charset.StandardCharsets;
+import org.json.*;
+import org.videolan.libvlc.*;
+import org.videolan.libvlc.util.VLCVideoLayout;
+import static android.view.Gravity.*;
+import static android.view.ViewGroup.LayoutParams.*;
+import static kr.moa.cine.Subs.*;
+import static kr.moa.cine.CaptionService.Work;
+
+public final class Main extends Ui implements Live.Listener {
+    static final int OPEN=5,SUBTITLE=6,EXPORT=7,JP_LIVE=30,JP_CREATE=31;
+    static final String[] LANG={"자동 감지","한국어","영어","일본어","중국어","스페인어","프랑스어","독일어","베트남어","태국어","인도네시아어","러시아어","이탈리아어","포르투갈어"};
+    static final String[] CODES={"auto","ko","en","ja","zh","es","fr","de","vi","th","id","ru","it","pt"};
+    static final float[] SPEEDS={.5f,.75f,1f,1.25f,1.5f,1.75f,2f,2.5f};
+    final Handler h=new Handler(Looper.getMainLooper());
+    final ExecutorService io=Executors.newFixedThreadPool(2);
+    SharedPreferences prefs;AudioManager audio; AudioFocusRequest focus;
+    FrameLayout root,stage,controls;LinearLayout app,lower;
+    VideoData data;
+    static class VideoData{Uri uri;String title,key;VideoData(Uri u,String name){uri=u;title=name;key=id(u.toString());}}
+    LibVLC vlc;Playback player;VLCVideoLayout vlcView;ParcelFileDescriptor descriptor;
+    TextView now,remaining,subtitle,banner,subHeading,aiBtn,rateBtn,homeJob,seekInfo,empty;
+    Glyph play,cc,expand,lock;SeekBar timeline;ProgressBar progress;
+    ListView list;Rows adapter;
+    ArrayList<Cue> cues=new ArrayList<>(); int highlight=-1;
+    int speed=2,scale=0,sizeIndex=1,lang=0;long delay=0,position=0,duration=0,pendingJump=-1,stamp=0,skipUpdate=0;
+    boolean full,locked,dragging,atEnd,showSubs=true,resumed,repeat,loaded,ready,mutedControls,hasFocus,opening;
+    int leftInset,topInset,rightInset,bottomInset;
+    Work observed;int seenCount=-1;boolean doneSeen,awaiting;
+    String exportName;
+    Intent permissionJob;
+    boolean packMobile;
+    TextView previewBadge,liveDetail,homePack,sourceToggle;
+    boolean dual;
+    final java.util.concurrent.atomic.AtomicBoolean fetching=new java.util.concurrent.atomic.AtomicBoolean();
+    volatile boolean stopSmall;
+    volatile String fetchProgress="";
+    Runnable removeBack;
+    void playerBack(boolean enabled){
+        if(removeBack!=null){removeBack.run();removeBack=null;}
+        if(enabled&&Build.VERSION.SDK_INT>=33)removeBack=Back33.register(this);
+    }
+    static class Back33 {
+        static Runnable register(Main a){
+            android.window.OnBackInvokedDispatcher d=a.getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback cb=a::onBackPressed;
+            d.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,cb);
+            return ()->d.unregisterOnBackInvokedCallback(cb);
+        }
+    }
+    int requestSerial;
+    boolean waitSync;
+    int liveModel,reported;
+    File exportFile(){return new File(getCacheDir(),exportName);}
+    final Runnable hide=()->{if(player!=null&&player.isPlaying())setChrome(false);};
+    final Runnable refresh=new Runnable(){public void run(){
+        if(isFinishing()||isDestroyed()||!resumed)return;
+        if(openCreate&&loaded)offerJapanCreate();
+        watchWork();
+        if(player!=null&&data!=null){
+            if(!dragging && !atEnd && ready && SystemClock.uptimeMillis()>=skipUpdate){
+                long pos=player.getTime(),len=player.getLength();
+                if(pos>=0)position=pos;
+                if(live!=null){
+                    live.update(position);liveUI();
+                    if(waitSync&&!live.done&&!waiting&&position>=live.until&&player.isPlaying()&&(duration<=0||position<duration-180)){
+                        waiting=true;player.pause();liveUI();info("다음 자막 준비 중");
+                    }
+                }
+                if(len>0)duration=len;
+                positionUI();
+                if(SystemClock.uptimeMillis()-stamp>4500){remember();stamp=SystemClock.uptimeMillis();}
+            }
+            updateSubtitle();
+        }
+        h.postDelayed(this,data==null?700:180);
+    }};
+    @Override protected void onCreate(Bundle b){
+        super.onCreate(b);
+        prefs=getSharedPreferences("moa",MODE_PRIVATE);
+        sizeIndex=prefs.getInt("size",1);lang=prefs.getInt("lang",3);dual=prefs.getBoolean("dual18",true);
+        audio=getSystemService(AudioManager.class);setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build())
+            .setOnAudioFocusChangeListener(change->{if(change<0){waiting=false;if(live!=null)liveUI();hasFocus=false;if(player!=null&&player.isPlaying())player.pause();}}).build();
+        root=new FrameLayout(this);root.setBackgroundColor(BG);
+        root.setOnApplyWindowInsetsListener((v,in)->{
+            if(Build.VERSION.SDK_INT>=30){
+                Insets s=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                leftInset=s.left;topInset=s.top;rightInset=s.right;bottomInset=s.bottom;
+            }else {leftInset=in.getSystemWindowInsetLeft();rightInset=in.getSystemWindowInsetRight();topInset=in.getSystemWindowInsetTop();bottomInset=in.getSystemWindowInsetBottom();}
+            applyInsets();return in;
+        });
+        setContentView(root);
+        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(1792);
+        if(b!=null&&b.getString("uri")!=null)open(Uri.parse(b.getString("uri")),b.getString("title"));
+        else if(!handle(getIntent()))home();
+    }
+    void applyInsets(){if(root!=null)root.setPadding(full?0:leftInset,full?0:topInset,full?0:rightInset,full?0:bottomInset);}
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handle(i);}
+    boolean handle(Intent intent){
+        if("kr.moa.cine.PACK".equals(intent.getAction())){
+            if(data==null)home();
+            h.post(()->{
+                if(isFinishing()||isDestroyed())return;
+                Sheet sh=new Sheet("일한 모델 관리");
+                modelControls(sh,new int[]{3},new int[]{1},new int[]{0},true);
+                sh.show();
+            });
+            return true;
+        }
+        Uri u=null;
+        if("kr.moa.cine.RESUME".equals(intent.getAction()) && CaptionService.current!=null)u=CaptionService.current.uri;
+        else if(Intent.ACTION_VIEW.equals(intent.getAction()))u=intent.getData();
+        else if(Intent.ACTION_SEND.equals(intent.getAction()))u=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if(u==null || !"content".equals(u.getScheme()))return false;
+        if(data==null||!u.equals(data.uri))select(u);
+        return true;
+    }
+    @Override protected void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);
+        if(data!=null){b.putString("uri",data.uri.toString());b.putString("title",data.title);}
+        b.putBoolean("packMobile",packMobile);b.putString("export",exportName);b.putParcelable("pendingJob",permissionJob);
+    }
+    @Override protected void onRestoreInstanceState(Bundle b){super.onRestoreInstanceState(b);packMobile=b.getBoolean("packMobile");exportName=b.getString("export");permissionJob=b.getParcelable("pendingJob");}
+    @Override protected void onResume(){
+        super.onResume();
+        resumed=true;
+        PackJob.restore(this);
+        int src=live==null?prefs.getInt("liveLang",3):liveLang;
+        int dst=live==null?prefs.getInt("liveTarget",1):liveTarget;
+        if(prefs.getBoolean("direct15",true)&&((dst==1&&(src==3||src==0))||
+            (prefs.getInt("target",1)==1&&(lang==0||lang==3)))){
+            File dir=JaKoPack.directory(getNoBackupFilesDir());
+            if(JaKoPack.ready(dir))JaKoOnnxTranslator.preload(dir);
+        }
+        if(player!=null&&vlcView!=null&&!player.attached()){
+            player.detachViews();
+            player.attachViews(vlcView,null,true,false);
+            player.setVideoScale(scales[scale]);
+            if(loaded && !atEnd && position>0)player.setTime(position);
+        }
+        if(waiting&&(live==null||live.done||live.until>position))releaseWait();
+        h.removeCallbacks(refresh);h.post(refresh);bars();
+    }
+    @Override protected void onPause(){resumed=false;if(live!=null)liveUI();h.removeCallbacks(refresh);remember();super.onPause();}
+    @Override protected void onStop(){
+        if(player!=null){
+            if(player.isPlaying())player.pause();
+            player.detachViews();
+        }
+        super.onStop();
+    }
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(CaptionStatus.trim(level)&&live==null&&(CaptionService.current==null||CaptionService.current.done))JaKoOnnxTranslator.trim();
+    }
+    @Override protected void onDestroy(){
+        stopSmall=true;h.removeCallbacksAndMessages(null);closePlayer();if(vlc!=null){vlc.release();vlc=null;}io.shutdownNow();super.onDestroy();
+    }
+    @Override public void onBackPressed(){
+        if(locked){unlock();return;}
+        if(full){toggleFull();return;}
+        if(data!=null){home();return;}
+        super.onBackPressed();
+    }
+    @Override public void onConfigurationChanged(Configuration c){
+        super.onConfigurationChanged(c);
+        if(data!=null&&stage!=null){
+            fit(c.orientation==Configuration.ORIENTATION_LANDSCAPE);
+            if(!full && getRequestedOrientation()==ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
+        else if(data==null&&!opening)home();
+    }
+    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)bars();}
+    void bars(){
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=getWindow().getInsetsController();if(c==null)return;
+            c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if(full)c.hide(WindowInsets.Type.systemBars());else c.show(WindowInsets.Type.systemBars());
+        }else getWindow().getDecorView().setSystemUiVisibility(full?5894:1792);
+        applyInsets();
+    }
+    boolean wide(){return getResources().getConfiguration().orientation==Configuration.ORIENTATION_LANDSCAPE;}
+    void home(){
+        closePlayer();full=locked=false;opening=false;data=null;stage=null;bars();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        root.removeAllViews();
+        ScrollView sc=layer(root,new ScrollView(this),MATCH_PARENT,MATCH_PARENT,CENTER);sc.setFillViewport(true);
+        LinearLayout outer=col();outer.setGravity(CENTER_HORIZONTAL);sc.addView(outer);pad(outer,18,5,30);
+        LinearLayout main=put(outer,col(),Math.min(538,Math.max(246,getResources().getConfiguration().screenWidthDp-38)),WRAP_CONTENT);
+        LinearLayout bar=put(main,row(),MATCH_PARENT,64);
+        ImageView icon=put(bar,new ImageView(this),31,31);icon.setImageResource(R.drawable.ic_app);gap(bar,10);
+        put(bar,one("모아플레이",21,FG,true),0,MATCH_PARENT,1);
+        put(bar,glyph("tune",SUB,23,"일한 번역 설정",this::jaSettings),44,44);
+        put(bar,glyph("info",SUB,23,"사용법과 앱 정보",this::help),42,44);
+        homeJob=put(main,btn("",14,MINT,0xff133534,14,()->{Work w=CaptionService.current;if(w!=null)select(w.uri);}),MATCH_PARENT,46);
+        homeJob.setVisibility(View.GONE);gap(main,10);
+        FrameLayout hero=put(main,new FrameLayout(this),MATCH_PARENT,WRAP_CONTENT);
+        hero.setBackground(box(CARD,23));hero.setClipToOutline(true);hero.setMinimumHeight(d(182));
+        layer(hero,new Dusk(this),MATCH_PARENT,MATCH_PARENT,CENTER);
+        LinearLayout copy=layer(hero,col(),MATCH_PARENT,WRAP_CONTENT,START|CENTER_VERTICAL);pad(copy,20,18,16);
+        TextView tag=put(copy,one("日本語    →    한국어",13,MINT,true),MATCH_PARENT,WRAP_CONTENT);tag.setLetterSpacing(.04f);
+        gap(copy,10);
+        TextView titleText=put(copy,txt("일본어 영상에\n한국어 자막을",23,FG,true),MATCH_PARENT,WRAP_CONTENT);
+        titleText.setShadowLayer(d(3),0,d(1),0x60000000);gap(copy,12);
+        TextView demo=put(copy,btn("내 표현 사전   ›",13,FG,0xa9333e55,22,()->lexicon(null)),WRAP_CONTENT,42);
+        pad(demo,14,0,0);
+        gap(main,12);
+        LinearLayout quick=put(main,row(),MATCH_PARENT,55);
+        put(quick,primary("실시간 번역",()->pick(JP_LIVE)),0,MATCH_PARENT,1);gap(quick,10);
+        put(quick,btn("자막 만들기",16,FG,SURF,15,()->pick(JP_CREATE)),0,MATCH_PARENT,1);
+        gap(main,12);
+        LinearLayout enginePanel=put(main,row(),MATCH_PARENT,72);pad(enginePanel,14,0,0);tap(enginePanel,box(CARD,16),16,this::jaSettings);
+        put(enginePanel,glyph("wave",MINT,22,"음성",null),28,42);gap(enginePanel,12);
+        LinearLayout engineInfo=put(enginePanel,col(),0,WRAP_CONTENT,1);
+        put(engineInfo,one("일한 번역 설정",15,FG,true),MATCH_PARENT,23);
+        homePack=put(engineInfo,one("",12,SUB,false),MATCH_PARENT,22);
+        put(enginePanel,glyph("next",DIM,17,"설정",null),22,40);
+        gap(main,8);
+        LinearLayout more=put(main,row(),MATCH_PARENT,49);
+        put(more,glyph("folder",LIT,20,"파일",null),32,42);
+        put(more,one("영상 열기",15,FG,true),0,MATCH_PARENT,1);
+        tap(more,null,12,this::chooseVideo);
+        put(more,btn("인식 언어   "+LANG[lang]+"  ▾",13,SUB,0,10,()->options("영상 속 음성 언어",LANG,lang,i->{selectLang(i);home();})),WRAP_CONTENT,44);
+        gap(main,6);
+        View hr=put(main,new View(this),MATCH_PARENT,1);hr.setBackgroundColor(EDGE);gap(main,9);
+        LinearLayout rec=put(main,row(),MATCH_PARENT,43);
+        put(rec,one("최근 영상",18,FG,true),0,43,1);
+        JSONArray recent=recent();
+        if(recent.length()>0)put(rec,btn("기록 지우기",12,SUB,0,10,()->confirm("최근 기록 지우기","영상 파일과 저장한 자막은 그대로 유지됩니다.","기록 지우기",()->{prefs.edit().remove("recent").apply();home();})),WRAP_CONTENT,42);
+        if(recent.length()==0){
+            LinearLayout blank=put(main,col(),MATCH_PARENT,WRAP_CONTENT);blank.setGravity(CENTER_HORIZONTAL);pad(blank,6,19,24);
+            put(blank,glyph("clock",DIM,29,"최근 재생",null),48,43);
+            TextView none=put(blank,txt("열어 본 영상을 여기서 이어 볼 수 있어요.",14,SUB,false),MATCH_PARENT,WRAP_CONTENT);none.setGravity(CENTER);pad(none,0,7,0);
+        }
+        for(int i=0;i<recent.length();i++)try{
+            JSONObject item=recent.getJSONObject(i);Uri u=Uri.parse(item.getString("uri"));String title=item.getString("title");
+            String key=id(u.toString());long pos=prefs.getLong(key+"-pos",0);long len=prefs.getLong(key+"-len",0);
+            LinearLayout entry=put(main,row(),MATCH_PARENT,76);tap(entry,null,13,()->open(u,title));
+            FrameLayout frame=put(entry,new FrameLayout(this),90,54);frame.setBackground(box(SURF,10));frame.setClipToOutline(true);gap(entry,13);
+            layer(frame,glyph("play",LIT,18,"재생",null),MATCH_PARENT,MATCH_PARENT,CENTER);
+            ImageView art=layer(frame,new ImageView(this),MATCH_PARENT,MATCH_PARENT,CENTER);art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            loadThumbnail(art,u,key);
+            if(len>0 && pos>0){View p=layer(frame,new View(this),Math.max(2,(int)(90*Math.min(1.0,pos/(double)len))),3,START|BOTTOM);p.setBackgroundColor(ACC);}
+            LinearLayout info=put(entry,col(),0,WRAP_CONTENT,1);
+            put(info,one(title,15,FG,true),MATCH_PARENT,23);gap(info,4);
+            boolean has=CaptionService.file(this,u).exists()||CaptionService.partial(this,u).exists();
+            put(info,one((pos>2000?clock(pos)+"부터":"처음부터")+(len>0?"  /  "+clock(len):"")+(has?"     자막 있음":""),12,has?MINT:SUB,false),MATCH_PARENT,20);
+            put(entry,glyph("next",DIM,20,"이어 보기",null),27,44);
+        }catch(Exception ignored){}
+        gap(main,18);View divider=put(main,new View(this),MATCH_PARENT,1);divider.setBackgroundColor(CARD);
+        TextView f=put(main,txt("기기 내 AI   ·   광고 없음   ·   로그인 없음",12,DIM,false),MATCH_PARENT,56);f.setGravity(CENTER);
+        watchWork();
+    }
+    void loadThumbnail(ImageView v,Uri uri,String key){
+        io.execute(()->{
+            File f=new File(getCacheDir(),key+".jpg");Bitmap b=BitmapFactory.decodeFile(f.toString());
+            if(b==null){
+                MediaMetadataRetriever r=new MediaMetadataRetriever();
+                try{r.setDataSource(this,uri);b=r.getScaledFrameAtTime(1000000,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,264,156);
+                    if(b!=null)try(OutputStream stream=new FileOutputStream(f)){b.compress(Bitmap.CompressFormat.JPEG,84,stream);}
+                }catch(Throwable ignored){}finally{try{r.release();}catch(Exception ignored){}}
+            }
+            Bitmap thumb=b;if(thumb!=null)h.post(()->{if(v.isAttachedToWindow())v.setImageBitmap(thumb);});
+        });
+    }
+    int jpModel(){return SmallModel.SMALL.ready(this)&&prefs.getBoolean("preferSmall18",true)?1:0;}
+    String modelSummary(){
+        String audio=fetching.get()?fetchProgress:jpModel()==1?"Small 인식":"Base 인식";
+        String mt=!prefs.getBoolean("direct15",true)?"ML Kit":JaKoPack.ready(JaKoPack.directory(getNoBackupFilesDir()))?"ONNX 준비됨":PackJob.state.isEmpty()?"전용 모델 받기":"일한 모델 "+PackJob.state;
+        return audio+"  ·  "+mt;
+    }
+    void changeDual(){
+        dual=!dual;prefs.edit().putBoolean("dual18",dual).apply();
+        if(data!=null&&adapter!=null){paintSourceToggle();adapter.notifyDataSetChanged();}
+    }
+    void paintSourceToggle(){
+        if(sourceToggle==null)return;
+        sourceToggle.setText(dual?"원문 켬":"원문 끔");sourceToggle.setSelected(dual);
+        sourceToggle.setTextColor(dual?MINT:SUB);
+        sourceToggle.setContentDescription(dual?"목록에서 일본어 원문 숨기기":"목록에 일본어 원문 표시");
+    }
+    void jaSettings(){
+        Sheet sh=new Sheet("일한 번역 설정");
+        sh.desc("홈의 두 바로가기는 일본어를 한국어로 번역합니다. 음성 인식은 Base가 빠르고 Small은 일본어 인식에 유리합니다. 번역에는 별도의 일한 모델을 사용합니다.");
+        int[] quickModel={jpModel()};
+        LinearLayout modes=put(sh.body,row(),MATCH_PARENT,46);
+        choices(modes,new String[]{"빠르게  ·  Base","정확하게  ·  Small"},quickModel,()->prefs.edit().putBoolean("preferSmall18",quickModel[0]==1).apply());
+        modes.setVisibility(SmallModel.SMALL.ready(this)?View.VISIBLE:View.GONE);
+        TextView small=put(sh.body,btn("",14,MINT,SURF,12,()->{}),MATCH_PARENT,49);
+        small.setOnClickListener(v->{
+            if(fetching.get()){stopSmall=true;fetchProgress="중지 중";return;}
+            if(SmallModel.SMALL.ready(this))return;
+            confirm("Small 음성 인식 모델","약 190MB를 받습니다. 데이터 요금이 발생할 수 있으니 Wi-Fi를 권장합니다. 다운로드가 끝날 때까지 앱을 열어 두세요.","받기",this::downloadSmall);
+        });
+        small.post(new Runnable(){public void run(){
+            if(!sh.dia.isShowing())return;
+            boolean ready=SmallModel.SMALL.ready(Main.this);
+            if(ready&&modes.getVisibility()!=View.VISIBLE){
+                quickModel[0]=jpModel();paintChoices(modes,quickModel[0]);modes.setVisibility(View.VISIBLE);
+            }
+            small.setVisibility(ready?View.GONE:View.VISIBLE);
+            small.setText(ready?"일본어 음성 인식  ·  Small 설치됨":fetching.get()?fetchProgress+"   ·   중지":"고정확도 Small 받기  ·  190MB");
+            small.setEnabled(!ready);small.postDelayed(this,500);
+        }});
+        gap(sh.body,8);
+        sh.option("일한 전용 번역 모델 관리",false,()->{
+            Sheet pack=new Sheet("일한 전용 번역");
+            modelControls(pack,new int[]{3},new int[]{1},new int[]{0},true);pack.show();
+        });
+        CheckBox phrases=put(sh.body,new CheckBox(this),MATCH_PARENT,48);
+        phrases.setText("일본어 회화와 수량 표현 보정");phrases.setTextColor(FG);
+        phrases.setChecked(prefs.getBoolean("phrases18",true));
+        phrases.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("phrases18",on).apply());
+        CheckBox src=put(sh.body,new CheckBox(this),MATCH_PARENT,48);
+        src.setText("목록에서 일본어 원문 함께 보기");src.setTextColor(FG);src.setChecked(dual);
+        src.setOnCheckedChangeListener((b,on)->{if(on!=dual)changeDual();});
+        sh.desc("원문은 한국어 자막 아래에서 대조할 수 있습니다. 영상 화면과 내보낸 자막은 번역문을 유지합니다.");
+        sh.option("내 표현 사전   "+lexiconSize()+"개",false,()->lexicon(null));
+        sh.desc("사전과 회화 보정은 다음 자막 작업부터 적용됩니다. 다른 언어는 일반 영상 열기에서 선택하세요.");
+        sh.show();
+    }
+    void downloadSmall(){
+        if(!fetching.compareAndSet(false,true))return;
+        stopSmall=false;fetchProgress="Small 연결 중";
+        io.execute(()->{
+            try{
+                SmallModel.SMALL.get(getApplicationContext(),msg->fetchProgress=msg,()->stopSmall);
+                prefs.edit().putBoolean("preferSmall18",true).apply();
+                h.post(()->{if(!isDestroyed())toast("Small 설치 완료 · 다음 일본어 번역부터 적용합니다.");});
+            }catch(Exception e){
+                boolean stopped=stopSmall;
+                h.post(()->{if(!isDestroyed())toast(stopped?"중지했습니다. 다음에 이어받을 수 있습니다.":"연결과 저장 공간을 확인한 후 다시 시도하세요.");});
+            }finally{fetching.set(false);}
+        });
+    }
+    int lexiconSize(){
+        try{return JaKoPhrases.parse(prefs.getString("lex18","")).size();}catch(IllegalArgumentException e){return 0;}
+    }
+    void lexicon(Cue cue){
+        Sheet sh=new Sheet("내 표현 사전");
+        sh.desc("한 줄에 일본어 = 한국어 형식으로 입력하세요. 인식된 문장 전체가 일치할 때 우선 적용됩니다. 최대 300개까지 기기에 저장합니다.");
+        EditText field=put(sh.body,new EditText(this),MATCH_PARENT,WRAP_CONTENT);
+        field.setTextColor(FG);field.setTextSize(15);field.setHintTextColor(DIM);field.setHint("おかえり = 어서 와.\n先輩 = 선배님");
+        field.setMinLines(4);field.setMaxLines(9);field.setGravity(TOP|START);
+        String old=prefs.getString("lex18","");
+        String value=old;
+        if(cue!=null&&!cue.source.isEmpty()){
+            String key=JaKoPhrases.key(cue.source);
+            StringBuilder items=new StringBuilder();
+            for(String line:old.split("\\n"))if(line.contains("=")&&!JaKoPhrases.key(line.substring(0,line.indexOf('='))).equals(key))items.append(line).append('\n');
+            value=items+cue.source.replace('\n',' ')+" = "+cue.text.replace('\n',' ');
+            sh.desc("긴 문장은 화면에서 여러 자막으로 나뉠 수 있습니다. 사전에는 원문 전체에 해당하는 번역을 입력하세요.");
+        }
+        field.setText(value);field.setSelection(value.length());gap(sh.body,12);
+        put(sh.body,primary("사전 저장",()->{
+            String lines=field.getText().toString().trim();
+            try{
+                int n=JaKoPhrases.parse(lines).size();
+                prefs.edit().putString("lex18",lines).apply();
+                sh.dia.dismiss();toast(n+"개 저장 · 다음 번역부터 적용합니다.");
+            }catch(IllegalArgumentException e){field.setError(e.getMessage());}
+        }),MATCH_PARENT,49);
+        sh.show();
+    }
+    void help(){
+        Sheet s=new Sheet("모아플레이  1.8");
+        s.desc("실시간 번역은 영상을 선택하면 바로 일본어 대사를 번역합니다. 자막 만들기는 전체 영상이나 1분 미리보기를 선택할 수 있습니다. 내 표현 사전과 회화 보정은 일한 번역 설정에서 관리하세요.");
+
+        s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 영상 우선은 자막을 기다리지 않고 재생합니다. 끄거나 분석 범위 밖으로 이동하면 임시 결과가 사라지므로 필요하면 먼저 저장하세요.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n일본어 → 한국어는 사전 문구를 먼저 확인하고 나머지는 전용 ONNX 모델을 우선 사용합니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
+        s.desc(JaKoOnnxTranslator.diagnostics());
+        if(!prefs.getBoolean("direct15",true))s.option("ONNX 메모리 캐시 비우기",false,this::clearOnnx);
+        s.option("번역 SDK 라이선스",false,()->{
+            try(InputStream in=getAssets().open("SDK-LICENSES.txt");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] p=new byte[8192];int k;while((k=in.read(p))>0)out.write(p,0,k);
+                Sheet n=new Sheet("번역 SDK 안내");n.desc(out.toString("UTF-8"));n.show();
+            }catch(Exception e){toast("라이선스를 읽을 수 없습니다.");}
+        });
+        s.option("오픈소스 라이선스",false,()->{
+            try(InputStream in=getAssets().open("NOTICES.txt");ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] p=new byte[8192];int k;while((k=in.read(p))>0)out.write(p,0,k);
+                Sheet n=new Sheet("오픈소스 안내");n.desc(out.toString("UTF-8"));n.show();
+            }catch(Exception e){toast("라이선스를 읽을 수 없습니다.");}
+        });s.show();
+    }
+    JSONArray recent(){try{return new JSONArray(prefs.getString("recent","[]"));}catch(Exception e){return new JSONArray();}}
+    void addHistory(){
+        if(data==null||CaptionService.JAPAN.equals(data.uri)||CaptionService.SAMPLE.equals(data.uri)||!prefs.getBoolean("history",true))return;
+        try{
+            JSONArray old=recent(),items=new JSONArray();items.put(new JSONObject().put("uri",data.uri.toString()).put("title",data.title));
+            for(int i=0;i<old.length()&&items.length()<12;i++)if(!old.getJSONObject(i).getString("uri").equals(data.uri.toString()))items.put(old.get(i));
+            prefs.edit().putString("recent",items.toString()).apply();
+        }catch(Exception ignored){}
+    }
+    void remember(){if(data!=null && loaded && duration>0)prefs.edit().putLong(data.key+"-pos",atEnd||duration-position<2500?0:position).putLong(data.key+"-len",duration).apply();}
+    void chooseVideo(){pick(OPEN);}
+    void pick(int code){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try{startActivityForResult(i,code);}catch(ActivityNotFoundException e){toast("기본 파일 앱을 열 수 없습니다.");}
+    }
+    void select(Uri u){
+        if(CaptionService.JAPAN.equals(u)||CaptionService.SAMPLE.equals(u)){pick(JP_LIVE);return;}
+        if(u==null||!"content".equals(u.getScheme())){toast("내 파일에서 영상을 선택해 주세요.");if(data==null)home();return;}
+        open(u,null);
+    }
+    @Override protected void onActivityResult(int req,int result,Intent intent){
+        super.onActivityResult(req,result,intent);
+        if(result!=RESULT_OK||intent==null||intent.getData()==null){
+            if(req==EXPORT&&exportName!=null){exportFile().delete();exportName=null;}
+            return;
+        }
+        Uri u=intent.getData();
+        if(req==JP_LIVE||req==JP_CREATE){requestOpen(u,null,0,false,-1,req);return;}
+        if(req==OPEN){select(u);return;}
+        if(req==SUBTITLE&&data!=null){
+            VideoData target=data;
+            io.execute(()->{
+                try(InputStream in=getContentResolver().openInputStream(u)){
+                    ArrayList<Cue> set=Subs.read(in);
+                    if(set.isEmpty())throw new IOException("읽을 수 있는 자막이 없습니다. SRT, VTT, SMI, ASS를 선택하세요.");
+                    h.post(()->{if(data==target)replaceWith(set,"외부 자막을 불러왔습니다.");});
+                }catch(Exception e){h.post(()->toast("자막을 열 수 없습니다. SRT, VTT, SMI, ASS 형식을 확인하세요."));}
+            });
+        }
+        if(req==EXPORT){
+            if(exportName==null){toast("자막을 다시 저장해 주세요.");return;}
+            final File tmp=exportFile();exportName=null;
+            io.execute(()->{
+                try(OutputStream out=getContentResolver().openOutputStream(u,"wt")){
+                    java.nio.file.Files.copy(tmp.toPath(),out);out.flush();h.post(()->toast("자막 파일을 저장했습니다."));
+                }catch(Exception e){h.post(()->toast("자막을 저장하지 못했습니다. 다른 폴더를 선택해 주세요."));}
+                finally{tmp.delete();}
+            });
+        }
+    }
+    void closePlayer(){
+        playerBack(false);
+        requestSerial++;
+        if(live!=null){live.stop();live=null;}
+        waiting=false;priorLines=null;openCreate=false;
+        remember();h.removeCallbacks(hide);h.removeCallbacks(hideInfo);
+        if(player!=null){
+            Playback p=player;player=null;p.setEventListener(null);
+            try{p.release();}catch(Exception ignored){}
+        }
+        if(descriptor!=null)try{descriptor.close();}catch(IOException ignored){}
+        descriptor=null;
+        if(hasFocus){audio.abandonAudioFocusRequest(focus);hasFocus=false;}
+        ready=loaded=false;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    static final String[] engines={"자동 선택","안드로이드 기본","VLC 하드웨어 가속","VLC 호환 재생"};
+    int engine;boolean openCreate;
+    boolean triedFallback;
+    void open(Uri u,String title){
+        requestOpen(u,title,0,false,-1,-1);
+    }
+    void requestOpen(Uri u,String title,int choice,boolean second,long jump,int startLang){
+        if(!"content".equals(u.getScheme())){toast("파일 앱에서 다시 열어 주세요.");return;}
+        int serial=++requestSerial;
+        if(data==null&&root.getChildCount()==0){
+            TextView loading=layer(root,txt("영상 여는 중…",16,FG,false),MATCH_PARENT,MATCH_PARENT,CENTER);
+            loading.setGravity(CENTER);
+        }
+        io.execute(()->{
+            String name=title;
+            if(name==null){
+                try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
+                name=u.getLastPathSegment();
+                try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+                    if(c!=null&&c.moveToFirst())name=c.getString(0);
+                }catch(Exception ignored){}
+            }
+            String display=name==null?"선택한 영상":name;
+            try{
+                ParcelFileDescriptor fd=CaptionService.openSource(this,u);
+                if(fd==null)throw new IOException();
+                runOnUiThread(()->{
+                    if(serial!=requestSerial||isDestroyed()||isFinishing()){try{fd.close();}catch(IOException ignored){}return;}
+                    int impl=choice!=0?choice:prefs.getInt("engine",0);
+                    if(impl==0)impl=CaptionService.JAPAN.equals(u)||CaptionService.SAMPLE.equals(u)||display.toLowerCase(Locale.ROOT).matches(".*[.](mp4|m4v|3gp|3gpp|mp3|aac)")?1:2;
+                    attachFile(u,display,impl,second,fd,jump,startLang);
+                });
+            }catch(Exception ex){runOnUiThread(()->{
+                if(serial!=requestSerial||isDestroyed())return;
+                if(data==null)home();toast("영상 위치와 접근 권한을 확인해 주세요.");
+            });}
+        });
+    }
+    void attachFile(Uri u,String title,int choice,boolean second,ParcelFileDescriptor fd,long jump,int startLang){
+        boolean sameSession=startLang>=0&&startLang<LANG.length&&data!=null&&u.equals(data.uri);
+        int previousTarget=liveTarget,previousModel=liveModel;
+        closePlayer();engine=choice;triedFallback=second;descriptor=fd;data=new VideoData(u,title);
+        opening=true;ready=atEnd=dragging=locked=mutedControls=false;highlight=-1;seenCount=-1;doneSeen=false;observed=null;awaiting=false;
+        duration=prefs.getLong(data.key+"-len",0);position=jump>=0?jump:prefs.getLong(data.key+"-pos",0);pendingJump=position;
+        delay=prefs.getLong(data.key+"-delay",0);skipUpdate=0;showSubs=true;
+        File f=CaptionService.file(this,u),draft=CaptionService.partial(this,u);
+        previewing=false;cues=Subs.load(f.isFile()?f:draft);Speech.paginate(cues);
+        try{
+            if(vlc==null && engine!=1){
+                ArrayList<String> args=new ArrayList<>(Arrays.asList("--no-video-title-show","--no-sub-autodetect-file","--drop-late-frames","--no-osd","--audio-time-stretch"));
+                vlc=new LibVLC(this,args);
+            }
+            player=new Playback(vlc,engine==1);
+            buildPlayer();
+            player.attachViews(vlcView,null,true,false);
+            player.setVideoScale(scales[scale]);player.setEventListener(this::event);
+            player.load(vlc,descriptor.getFileDescriptor(),engine==2,!cues.isEmpty());
+            openCreate=startLang==JP_CREATE;startPlayback();opening=false;
+            if(openCreate){
+                VideoData expected=data;
+                h.postDelayed(()->{if(data==expected&&openCreate&&resumed)offerJapanCreate();},2200);
+            }
+            else if(startLang==JP_LIVE){
+                liveLang=3;liveTarget=1;liveModel=jpModel();
+                liveUI();toggleLive();
+            }else if(startLang>=0){
+                if(sameSession){liveTarget=previousTarget;liveModel=previousModel;}
+                liveLang=startLang;toggleLive();
+            }
+        }catch(Throwable e){
+            android.util.Log.e("MoaPlay","Open failed",e);
+            if(!second){requestOpen(u,title,choice==1?3:1,true,jump,startLang);return;}
+            home();toast("재생기를 시작할 수 없습니다. 다른 영상을 열어 주세요.");
+        }
+    }
+    void offerJapanCreate(){
+        if(!openCreate||data==null||player==null||isFinishing()||isDestroyed()||!resumed)return;
+        openCreate=false;
+        if(player.isPlaying()||player.platform)player.pause();
+        generate(true);
+    }
+    void event(int code){
+        if(player==null||data==null)return;
+        switch(code){
+        case MediaPlayer.Event.Playing:
+            boolean first=!loaded;loaded=ready=true;atEnd=false;
+            long len=player.getLength();if(len>0)duration=len;
+            if(first){
+                addHistory();
+                if(CaptionService.SAMPLE.equals(data.uri) && cues.isEmpty() && !busyHere())
+                    toast("영상 아래 AI 자막 생성을 눌러 보세요.");
+            }
+            if(pendingJump>1000)player.setTime(pendingJump);
+            pendingJump=-1;
+            if(first){if(speed!=2)player.setRate(SPEEDS[speed]);if(!cues.isEmpty())player.setSpuTrack(-1);}
+            play.change("pause",Color.WHITE);play.setContentDescription("일시정지");
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if(first&&openCreate){offerJapanCreate();if(!openCreate)break;}
+            if(first&&live!=null){
+                player.setSpuTrack(-1);
+                if(waitSync&&!live.done&&live.until<=position&&resumed){waiting=true;player.pause();liveUI();break;}
+            }
+            if(!resumed && !isChangingConfigurations())player.pause();else scheduleHide();
+            break;
+        case MediaPlayer.Event.Paused:
+            play.change("play",Color.WHITE);play.setContentDescription("재생");setChrome(true);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);break;
+        case MediaPlayer.Event.EndReached:
+            atEnd=true;position=duration;positionUI();remember();
+            play.change("play",Color.WHITE);play.setContentDescription("다시 재생");setChrome(true);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if(repeat)h.post(()->{if(player!=null&&atEnd)replay(0);});break;
+        case MediaPlayer.Event.EncounteredError:
+            ready=false;play.change("play",FG);setChrome(true);getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if(!triedFallback){
+                VideoData before=data;
+                h.post(()->{if(data==before)requestOpen(before.uri,before.title,engine==1?3:1,true,position,openCreate?JP_CREATE:live==null?-1:liveLang);});
+            }else toast("이 파일을 재생할 수 없습니다. 코덱이나 파일 손상을 확인해 주세요.");
+            break;
+        }
+    }
+    void startPlayback(){
+        if(player==null)return;
+        if(!hasFocus)hasFocus=audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        player.play();
+    }
+    void replay(long t){
+        if(data==null)return;
+        Uri u=data.uri;String name=data.title;
+        boolean active=live!=null;int keep=liveLang;
+        requestOpen(u,name,engine,triedFallback,t,active?keep:-1);
+    }
+    void playPause(){
+        if(player==null)return;
+        if(waiting){waitSync=false;releaseWait();info("영상 우선 · 자막은 준비되는 대로 표시");return;}
+        if(atEnd)replay(0);else if(player.isPlaying())player.pause();else startPlayback();
+    }
+    void seek(long t){
+        if(player==null)return;
+        t=Math.max(0,duration>0?Math.min(t,Math.max(0,duration-150)):t);
+        if(atEnd){replay(t);return;}
+        if(!ready)pendingJump=t;else player.setTime(t);
+        skipUpdate=SystemClock.uptimeMillis()+440;position=t;
+        if(live!=null){
+            if(t<live.from||t>=live.until)restartLive();
+            else{live.update(t);releaseWait();liveUI();}
+        }
+        positionUI();updateSubtitle();scheduleHide();
+    }
+    void positionUI(){
+        if(now==null)return;
+        now.setText(clock(position));remaining.setText(clock(duration));if(!dragging)timeline.setProgress(duration<=0?0:(int)Math.min(10000,position*10000/duration));
+    }
+    void setChrome(boolean visible){
+        mutedControls=!visible;
+        if(controls==null)return;
+        controls.setVisibility(visible&&!locked?View.VISIBLE:View.GONE);
+        lock.setVisibility(visible&&locked?View.VISIBLE:View.GONE);
+        FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)subtitle.getLayoutParams();
+        lp.bottomMargin=d((visible&&!locked?49:full?25:11));subtitle.setLayoutParams(lp);
+        if(visible)scheduleHide();
+    }
+    void scheduleHide(){h.removeCallbacks(hide);if(!dragging&&player!=null&&player.isPlaying())h.postDelayed(hide,3200);}
+    void toggleFull(){
+        if(!full && player!=null){
+            if(player.portrait() && !wide()){fit(true);return;}
+        }
+        if(full){
+            if(wide())setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            fit(false);
+        }else{
+            fit(true);
+            if(!wide())setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
+    }
+    void fit(boolean value){
+        if(stage==null||data==null)return;
+        full=value;bars();
+        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)stage.getLayoutParams();
+        int area=getResources().getConfiguration().screenHeightDp;
+        lp.height=full?0:d(Math.max(186,Math.min(Math.round(getResources().getConfiguration().screenWidthDp*9f/16),Math.max(190,(int)(area*.43)))));
+        lp.weight=full?1:0;stage.setLayoutParams(lp);lower.setVisibility(full?View.GONE:View.VISIBLE);
+        controls.setPadding(d(full?24:3),d(full?5:0),d(full?24:3),d(full?6:0));
+        expand.change(full?"exit":"full",FG);expand.setContentDescription(full?"전체화면 닫기":"전체화면");
+        styleSub();setChrome(true);
+    }
+    void buildPlayer(){
+        playerBack(true);
+        root.removeAllViews();app=layer(root,col(),MATCH_PARENT,MATCH_PARENT,CENTER);
+        stage=put(app,new FrameLayout(this),MATCH_PARENT,220);stage.setBackgroundColor(Color.BLACK);
+        vlcView=layer(stage,new VLCVideoLayout(this),MATCH_PARENT,MATCH_PARENT,CENTER);
+        subtitle=layer(stage,txt("",18,Color.WHITE,true),WRAP_CONTENT,WRAP_CONTENT,BOTTOM|CENTER_HORIZONTAL);
+        subtitle.setGravity(CENTER);subtitle.setSingleLine(false);subtitle.setMaxLines(2);subtitle.setShadowLayer(d(3),0,d(1),Color.BLACK);subtitle.setVisibility(View.GONE);
+        pad(subtitle,8,3,4);margins(subtitle,14,0,14,15);
+        stage.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(v==stage&&r-l!=or-ol)fitSubtitle();
+        });
+        View gestures=layer(stage,new View(this),MATCH_PARENT,MATCH_PARENT,CENTER);
+        gestures.setOnTouchListener(new Swipe());
+        controls=layer(stage,new FrameLayout(this),MATCH_PARENT,MATCH_PARENT,CENTER);
+        LinearLayout bar=layer(controls,row(),MATCH_PARENT,49,TOP);
+        bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xac000000,0x00000000}));
+        put(bar,glyph("back",FG,24,"뒤로",this::onBackPressed),42,46);
+        put(bar,one(data.title,14,FG,true),0,42,1);
+        cc=put(bar,glyph("sub",FG,23,"자막 켜기 또는 끄기",this::toggleSubs),43,46);
+        put(bar,glyph("more",FG,21,"재생 설정",this::playerMenu),43,46);
+        LinearLayout transport=layer(controls,row(),WRAP_CONTENT,62,CENTER);
+        put(transport,glyph("prev10",FG,30,"10초 뒤로",()->seek(position-10000)),62,58);
+        gap(transport,18);
+        play=put(transport,glyph("play",Color.WHITE,29,"재생",this::playPause),58,58);
+        tap(play,box(0xaa171822,30),30,this::playPause);gap(transport,18);
+        put(transport,glyph("next10",FG,30,"10초 앞으로",()->seek(position+10000)),62,58);
+        LinearLayout foot=layer(controls,row(),MATCH_PARENT,49,BOTTOM);
+        foot.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,new int[]{0xd3000000,0x00000000}));gap(foot,9);
+        now=put(foot,one("00:00",12,FG,true),WRAP_CONTENT,40);
+        timeline=put(foot,new SeekBar(this),0,45,1);timeline.setMax(10000);
+        timeline.setProgressTintList(android.content.res.ColorStateList.valueOf(LIT));
+        timeline.setThumbTintList(android.content.res.ColorStateList.valueOf(FG));
+        timeline.setContentDescription("재생 위치");
+        timeline.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar b){dragging=true;h.removeCallbacks(hide);}
+            public void onProgressChanged(SeekBar b,int p,boolean user){if(user){now.setText(clock(duration*p/10000));info(clock(duration*p/10000));}}
+            public void onStopTrackingTouch(SeekBar b){dragging=false;seek(duration*b.getProgress()/10000);scheduleHide();}
+        });
+        remaining=put(foot,one("00:00",12,FG,false),WRAP_CONTENT,40);gap(foot,3);
+        rateBtn=put(foot,btn(rateLabel(speed),12,FG,0x00000000,12,this::speeds),58,42);
+        expand=put(foot,glyph("full",FG,24,"전체화면",this::toggleFull),42,46);
+        lock=layer(stage,glyph("lock",FG,21,"잠금 해제",this::unlock),48,48,START|CENTER_VERTICAL);
+        tap(lock,box(0xb0212130,24),24,this::unlock);margins(lock,16,0,0,0);
+        seekInfo=layer(stage,txt("",16,FG,true),WRAP_CONTENT,WRAP_CONTENT,CENTER);pad(seekInfo,17,11,11);
+        seekInfo.setBackground(box(0xe01d2131,15));seekInfo.setVisibility(View.GONE);
+        previewBadge=layer(stage,txt("미리보기 · 저장 안 함",12,MINT,true),WRAP_CONTENT,WRAP_CONTENT,TOP|START);
+        margins(previewBadge,12,50,0,0);pad(previewBadge,9,4,4);previewBadge.setBackground(box(0xdc101622,8));previewBadge.setVisibility(View.GONE);
+        lower=put(app,col(),MATCH_PARENT,0,1);pad(lower,15,12,2);
+        liveLang=prefs.getInt("liveLang",3);liveTarget=prefs.getInt("liveTarget",1);liveModel=prefs.getInt("liveModel",prefs.getBoolean("high",false)?1:0);waitSync=prefs.getBoolean("sync",false);
+        LinearLayout strip=put(lower,row(),MATCH_PARENT,54);strip.setBackground(box(CARD,15));pad(strip,12,0,0);
+        liveLabel=put(strip,txt("",12,FG,true),0,48,1);liveLabel.setMaxLines(2);
+        liveLabel.setOnClickListener(v->toggleLive());
+        liveLanguage=put(strip,btn("",12,LIT,SURF,12,this::chooseLive),137,40);
+        liveSwitch=put(strip,new android.widget.Switch(this),60,48);
+        liveSwitch.setContentDescription("실시간 자막 인식");liveSwitch.setOnCheckedChangeListener((v,on)->{if(on!=(live!=null))toggleLive();});
+        liveDetail=put(lower,txt("",12,MINT,false),MATCH_PARENT,WRAP_CONTENT);
+        liveUI();gap(lower,8);
+        LinearLayout tools=put(lower,row(),MATCH_PARENT,52);
+        aiBtn=put(tools,primary("AI 자막 생성",this::generate),0,50,1);gap(tools,9);
+        TextView fileBtn=put(tools,btn("자막 열기",14,FG,SURF,14,this::importSubs),93,50);
+        gap(tools,8);Glyph cfg=put(tools,glyph("tune",LIT,23,"자막 설정",this::subOptions),50,50);
+        tap(cfg,box(SURF,14),14,this::subOptions);
+        progress=put(lower,new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal),MATCH_PARENT,8);progress.setMax(100);progress.setVisibility(View.GONE);
+        banner=put(lower,txt("",13,MINT,false),MATCH_PARENT,WRAP_CONTENT);banner.setMinHeight(d(30));banner.setVisibility(View.GONE);
+        LinearLayout mid=put(lower,row(),MATCH_PARENT,56);
+        gap(mid,2);subHeading=put(mid,one("자막",16,FG,true),0,42,1);
+        sourceToggle=put(mid,btn("",13,MINT,0,10,this::changeDual),WRAP_CONTENT,43);paintSourceToggle();
+        put(mid,glyph("folder",SUB,20,"영상 열기",this::chooseVideo),43,43);
+        put(mid,btn("저장",14,LIT,0,10,this::export),55,43);
+        View line=put(lower,new View(this),MATCH_PARENT,1);line.setBackgroundColor(EDGE);
+        empty=put(lower,txt("",14,SUB,false),MATCH_PARENT,0,1);empty.setGravity(CENTER);empty.setLineSpacing(d(6),1);
+        list=put(lower,new ListView(this),MATCH_PARENT,0,1);list.setDivider(null);list.setSelector(new ColorDrawable(0x25ff8971));list.setClipToPadding(false);pad(list,0,5,24);
+        adapter=new Rows();list.setAdapter(adapter);
+        list.setOnTouchListener((v,e)->{manualUntil=SystemClock.uptimeMillis()+5200;return false;});
+        subHeading.setOnClickListener(v->{manualUntil=0;if(highlight>=0)list.setSelectionFromTop(highlight,d(36));});
+        list.setOnItemClickListener((a,v,i,l)->{if(i<cues.size()){seek(cues.get(i).a+delay);if(player!=null&&!player.isPlaying())startPlayback();}});
+        list.setOnItemLongClickListener((a,v,i,l)->{edit(i);return true;});
+        fit(wide());positionUI();refreshRows();watchWork();
+    }
+    void info(String s){seekInfo.setText(s);seekInfo.setVisibility(View.VISIBLE);h.removeCallbacks(hideInfo);h.postDelayed(hideInfo,820);}
+    final Runnable hideInfo=()->{if(seekInfo!=null)seekInfo.setVisibility(View.GONE);};
+    void unlock(){locked=false;setChrome(true);info("잠금 해제");}
+    class Swipe implements View.OnTouchListener{
+        int mode,initialVolume,maximum;float x0,y0,bright;long anchor,to;
+        final GestureDetector gestures=new GestureDetector(Main.this,new GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(MotionEvent e){return true;}
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){setChrome(mutedControls);return true;}
+            @Override public boolean onDoubleTap(MotionEvent e){
+                if(locked)return true;
+                float x=e.getX()/Math.max(1,stage.getWidth());
+                if(x>.36f&&x<.64f)playPause();
+                else{long diff=x<=.36f?-10000:10000;seek(position+diff);info(diff<0?"−10초":"+10초");}
+                return true;
+            }
+        });
+        public boolean onTouch(View v,MotionEvent e){
+            gestures.onTouchEvent(e);if(locked)return true;
+            float dx=e.getX()-x0,dy=y0-e.getY();
+            switch(e.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:
+                mode=0;x0=e.getX();y0=e.getY();anchor=position;to=position;
+                bright=getWindow().getAttributes().screenBrightness;
+                if(bright<0)bright=android.provider.Settings.System.getInt(getContentResolver(),android.provider.Settings.System.SCREEN_BRIGHTNESS,128)/255f;
+                initialVolume=audio.getStreamVolume(AudioManager.STREAM_MUSIC);maximum=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if(mode==0&&Math.max(Math.abs(dx),Math.abs(dy))>d(13))mode=Math.abs(dx)>Math.abs(dy)?1:x0<v.getWidth()/2f?2:3;
+                if(mode==1){to=Math.max(0,Math.min(duration,anchor+(long)(dx/Math.max(1,v.getWidth())*Math.min(150000,duration))));info(clock(to));}
+                if(mode==2){WindowManager.LayoutParams lp=getWindow().getAttributes();lp.screenBrightness=Math.max(.03f,Math.min(1f,bright+dy/v.getHeight()));getWindow().setAttributes(lp);info("밝기  "+Math.round(lp.screenBrightness*100)+"%");}
+                if(mode==3){int vol=Math.max(0,Math.min(maximum,initialVolume+Math.round(dy*maximum/v.getHeight())));
+                    try{audio.setStreamVolume(AudioManager.STREAM_MUSIC,vol,0);}catch(Exception ignored){}info("음량  "+Math.round(100f*vol/Math.max(1,maximum))+"%");}
+                break;
+            case MotionEvent.ACTION_UP:if(mode==1)seek(to);mode=0;break;
+            }
+            return true;
+        }
+    }
+    final MediaPlayer.ScaleType[] scales={MediaPlayer.ScaleType.SURFACE_BEST_FIT,MediaPlayer.ScaleType.SURFACE_FIT_SCREEN,MediaPlayer.ScaleType.SURFACE_FILL,MediaPlayer.ScaleType.SURFACE_16_9,MediaPlayer.ScaleType.SURFACE_4_3,MediaPlayer.ScaleType.SURFACE_ORIGINAL};
+    final String[] scaleNames={"원본 비율 맞춤","확대해 채우기","화면에 늘이기","16 : 9","4 : 3","원본 크기"};
+    String rateLabel(int i){return String.valueOf(SPEEDS[i]).replace(".0","")+"×";}
+    void speeds(){
+        String[] names=new String[SPEEDS.length];for(int i=0;i<names.length;i++)names[i]=rateLabel(i);
+        options("재생 속도",names,speed,i->{speed=i;player.setRate(SPEEDS[i]);rateBtn.setText(rateLabel(speed));info(rateLabel(speed));});
+    }
+    void playerMenu(){
+        Sheet s=new Sheet("재생 설정");
+        s.option("실시간 자막     "+(live==null?"꺼짐":"켜짐"),live!=null,this::toggleLive);
+        s.option("실시간 설정     "+pair(),false,this::chooseLive);
+        s.option("AI 자막 생성 및 관리",false,this::generate);
+        s.option("일한 설정과 내 표현 사전",false,this::jaSettings);
+        s.option("화면 비율     "+scaleNames[scale],false,()->options("화면 비율",scaleNames,scale,i->{scale=i;player.setVideoScale(scales[i]);}));
+        s.option("오디오 트랙",false,()->trackMenu(false));
+        s.option("영상에 포함된 자막",false,()->trackMenu(true));
+        s.option("한 편 반복     "+(repeat?"켜짐":"꺼짐"),repeat,()->{repeat=!repeat;info(repeat?"반복 켜짐":"반복 꺼짐");});
+        s.option("화면 터치 잠금",false,()->{locked=true;setChrome(true);info("왼쪽 자물쇠로 해제");});
+        s.option("재생 방식     "+engines[engine],false,()->options("재생 방식",engines,prefs.getInt("engine",0),n->{
+            prefs.edit().putInt("engine",n).apply();
+            long keep=position;
+            requestOpen(data.uri,data.title,0,false,keep,live==null?-1:liveLang);
+        }));
+        s.option("다른 영상 열기",false,this::chooseVideo);s.show();
+    }
+    void trackMenu(boolean sub){
+        if(sub&&live!=null){toast("실시간 자막을 먼저 꺼 주세요.");return;}
+        if(sub && player.platform){
+            confirm("영상에 포함된 자막","내장 자막을 고르려면 이 영상을 VLC 호환 재생으로 다시 엽니다.","VLC로 열기",()->{
+                long keep=position;requestOpen(data.uri,data.title,3,false,keep,-1);
+            });return;
+        }
+        Playback.Track[] a=sub?player.getSpuTracks():player.getAudioTracks();
+        if(a==null||a.length<1){toast(sub?"영상에 포함된 자막이 없습니다.":"오디오 트랙이 없습니다.");return;}
+        Sheet s=new Sheet(sub?"내장 자막":"오디오 트랙");
+        for(Playback.Track t:a){
+            int id=t.id;s.option(id<0?"끄기":t.name==null?"트랙 "+id:t.name,(sub?player.getSpuTrack():player.getAudioTrack())==id,()->{
+                if(sub){player.setSpuTrack(id);showSubs=false;updateSubtitle();}else {player.setAudioTrack(id);if(live!=null)restartLive();}
+            });
+        }
+        s.show();
+    }
+    void toggleSubs(){
+        if(live==null&&cues.isEmpty()){
+            if(player.getSpuTrack()>=0){player.setSpuTrack(-1);info("내장 자막 끄기");}
+            else if(player.getSpuTracksCount()>0)trackMenu(true);else generate();return;
+        }
+        showSubs=!showSubs;
+        if(showSubs)player.setSpuTrack(-1);
+        updateSubtitle();info(showSubs?"자막 켜기":"자막 끄기");
+    }
+    void fitSubtitle(){
+        int sp=(full?new int[]{19,24,29,34}:new int[]{14,17,20,23})[sizeIndex];
+        float px=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,sp,getResources().getDisplayMetrics());
+        String text=subtitle.getText().toString();
+        int room=stage==null?0:stage.getWidth()-d(50);
+        if(room>0&&!text.isEmpty()&&Speech.length(text)<=58){
+            android.text.TextPaint paint=new android.text.TextPaint(subtitle.getPaint());
+            paint.setTextSize(px);
+            float widest=0;
+            for(String line:text.split("\n"))widest=Math.max(widest,paint.measureText(line));
+            if(widest>room)px*=room/widest;
+        }
+        subtitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,px);
+    }
+    void styleSub(){
+        fitSubtitle();
+        subtitle.setBackground(box(prefs.getBoolean("dark",true)?0x9c000000:0,6));
+    }
+    void refreshRows(){
+        if(data==null)return;
+        previewBadge.setVisibility(previewing&&live==null?View.VISIBLE:View.GONE);
+        boolean no=cues.isEmpty();highlight=-1;
+        boolean paired=live!=null&&(liveLang==3||liveLang==0)&&liveTarget==1;
+        if(!paired)for(Cue row:cues)if(!row.source.isEmpty()){paired=true;break;}
+        sourceToggle.setVisibility(paired?View.VISIBLE:View.GONE);
+        subHeading.setText(no?"자막 목록":"자막  "+cues.size());
+        list.setVisibility(no?View.GONE:View.VISIBLE);empty.setVisibility(no?View.VISIBLE:View.GONE);
+        empty.setText(live!=null&&live.done?"이 구간에서 말소리를 찾지 못했습니다.":busyHere()?"말소리를 찾고 있습니다.\n완성된 문장부터 여기에 표시됩니다.":"AI 자막을 만들거나 자막 파일을 열어 보세요.\n문장을 누르면 해당 장면으로 이동합니다.");
+        adapter.notifyDataSetChanged();updateSubtitle();
+    }
+    void updateSubtitle(){
+        if(data==null||subtitle==null)return;
+        int i=active(cues,position-delay);
+        boolean visible=showSubs&&i>=0&&!atEnd;
+        subtitle.setVisibility(visible?View.VISIBLE:View.GONE);
+        if(visible && !cues.get(i).text.contentEquals(subtitle.getText())){
+            subtitle.setText(cues.get(i).text);fitSubtitle();
+        }
+        cc.change("sub",((live!=null||!cues.isEmpty())&&showSubs)||(loaded&&player!=null&&player.getSpuTrack()>=0)?MINT:FG);
+        if(highlight!=i){
+            highlight=i;adapter.notifyDataSetChanged();
+            if(i>=0&&!full&&(i<list.getFirstVisiblePosition()||i>list.getLastVisiblePosition()-1)&&SystemClock.uptimeMillis()>manualUntil)list.setSelectionFromTop(i,d(36));
+        }
+    }
+    long manualUntil;
+    class Rows extends BaseAdapter{
+        public int getCount(){return cues.size();}
+        public Cue getItem(int k){return cues.get(k);}
+        public long getItemId(int k){return k;}
+        public View getView(int k,View v,ViewGroup parent){
+            LinearLayout r=(LinearLayout)v;
+            if(r==null){
+                r=row();r.setMinimumHeight(d(59));pad(r,3,6,6);
+                put(r,one("",12,LIT,true),63,44);
+                put(r,txt("",15,FG,false),0,WRAP_CONTENT,1);
+                put(r,glyph("pen",DIM,17,"자막 수정",()->{}),40,44);
+                r.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            }
+            Cue c=cues.get(k);boolean active=k==highlight;
+            r.setBackground(box(active?0xff283240:0x00000000,13));
+            TextView time=(TextView)r.getChildAt(0);time.setGravity(CENTER);time.setText(clock(c.a+delay));time.setTextColor(active?MINT:LIT);
+            TextView body=(TextView)r.getChildAt(1);if(dual&&!c.source.isEmpty()){
+                SpannableString both=new SpannableString(c.text+"\n"+c.source);
+                int at=c.text.length()+1;
+                both.setSpan(new android.text.style.ForegroundColorSpan(active?MINT:SUB),at,both.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                both.setSpan(new android.text.style.RelativeSizeSpan(.87f),at,both.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                body.setText(both);
+            }else body.setText(c.text);
+            body.setTextColor(active?FG:0xffc3cada);
+            r.getChildAt(2).setOnClickListener(b->edit(k));return r;
+        }
+    }
+    boolean busyHere(){if(live!=null)return true;Work w=CaptionService.current;return w!=null&&!w.done&&data!=null&&w.uri.equals(data.uri);}
+    boolean previewing;
+    void edit(int k){
+        if((busyHere()||previewing)&&k>=0&&k<cues.size()&&!cues.get(k).source.isEmpty()){
+            Cue entry=cues.get(k);
+            Sheet compare=new Sheet("일본어 원문 확인");
+            compare.desc(entry.source);
+            put(compare.body,txt(entry.text,17,FG,true),MATCH_PARENT,WRAP_CONTENT);gap(compare.body,16);
+            compare.desc("진행 중인 자막은 유지합니다. 원문 한 문장에 맞는 한국어 표현을 사전에 저장하면 다음 번역부터 사용합니다.");
+            compare.option("내 표현 사전으로 복사",false,()->lexicon(entry));
+            compare.show();return;
+        }
+        if(previewing){toast("미리보기 중입니다. 자막 설정에서 기존 자막으로 돌아가세요.");return;}
+        if(busyHere()){toast("생성을 끝내거나 중지한 뒤 수정해 주세요.");return;}
+        if(k<0||k>=cues.size())return;
+        Cue c=cues.get(k);
+        Sheet s=new Sheet("자막 수정");s.desc(stamp(c.a,true)+"   –   "+stamp(c.b,true));
+        if(!c.source.isEmpty())s.desc(c.source);
+        EditText field=put(s.body,new EditText(this),MATCH_PARENT,WRAP_CONTENT);field.setTextColor(FG);field.setTextSize(17);
+        field.setMinLines(2);field.setMaxLines(6);field.setText(c.text);field.setSelection(c.text.length());gap(s.body,15);
+        if(!c.source.isEmpty())s.option("내 표현 사전으로 복사",false,()->{
+            lexicon(new Cue(c.a,c.b,field.getText().toString(),c.source));
+            toast("원문 전체와 번역을 확인한 뒤 사전에 저장하세요.");
+        });
+        LinearLayout bar=put(s.body,row(),MATCH_PARENT,48);
+        put(bar,btn("삭제",15,0xffffa5a5,SURF,13,()->{
+            s.dia.dismiss();confirm("이 자막을 삭제할까요?",c.text,"문장 삭제",()->{ArrayList<Cue> next=new ArrayList<>(cues);next.remove(k);replaceWith(next,"문장을 삭제했습니다.");});
+        }),82,48);gap(bar,10);
+        put(bar,primary("수정 저장",()->{
+            String t=field.getText().toString().trim();if(t.isEmpty()){toast("자막 내용을 입력하세요.");return;}
+            ArrayList<Cue> next=new ArrayList<>(cues);next.set(k,new Cue(c.a,c.b,t,c.source));s.dia.dismiss();replaceWith(next,"자막을 수정했습니다.");
+        }),0,48,1);s.show();
+    }
+    void replaceWith(ArrayList<Cue> next,String text){
+        if(data==null||busyHere())return;
+        try{
+            Speech.paginate(next);
+            File f=CaptionService.file(this,data.uri);if(next.isEmpty()){if(!Subs.remove(f))throw new IOException();}else save(f,next);
+            Subs.remove(CaptionService.partial(this,data.uri));CaptionService.checkpoints(this,data.uri).edit().clear().apply();
+            previewing=false;cues=next;showSubs=true;player.setSpuTrack(-1);refreshRows();toast(text);
+        }catch(Exception e){toast("기기 저장 공간을 확인해 주세요.");}
+    }
+    void importSubs(){
+        if(busyHere()){toast("AI 자막 생성을 먼저 중지해 주세요.");return;}
+        if(cues.isEmpty())pick(SUBTITLE);else confirm("다른 자막 열기","새 자막이 현재 자막을 대체합니다. 기존 자막은 저장 버튼으로 내보낼 수 있습니다.","파일 선택",()->pick(SUBTITLE));
+    }
+    void export(){
+        if(cues.isEmpty()){toast("저장할 자막이 없습니다.");return;}
+        options("자막 파일 저장",new String[]{"SRT  ·  일반 동영상 자막","VTT  ·  웹 동영상 자막"},-1,i->{
+            String base=safeName(data.title);
+            try{
+                File tmp=File.createTempFile("sub-export-", ".tmp",getCacheDir());
+                java.nio.file.Files.write(tmp.toPath(),format(cues,i==1,delay).getBytes(StandardCharsets.UTF_8));
+                exportName=tmp.getName();
+            }catch(IOException ex){toast("내보내기 임시 저장 공간을 확인해 주세요.");return;}
+            Intent out=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(i==1?"text/vtt":"application/x-subrip").putExtra(Intent.EXTRA_TITLE,base+(i==1?".vtt":".srt"));
+            try{startActivityForResult(out,EXPORT);}catch(Exception e){toast("파일 저장 앱을 찾을 수 없습니다.");}
+        });
+    }
+    String delayLabel(){return String.format(Locale.US,"%+.1f초",delay/1000f);}
+    void setDelay(long t,TextView display){
+        delay=Math.max(-600000,Math.min(600000,t));if(live==null)prefs.edit().putLong(data.key+"-delay",delay).apply();display.setText(delayLabel());updateSubtitle();
+    }
+    void subOptions(){
+        Sheet s=new Sheet("자막 설정");
+        s.desc("AI 및 외부 자막 싱크  ·  양수면 늦게 표시됩니다. 저장할 때도 적용됩니다.");
+        LinearLayout tuning=put(s.body,row(),MATCH_PARENT,48);
+        TextView val=one(delayLabel(),18,MINT,true);val.setGravity(CENTER);
+        put(tuning,btn("− 0.5초",14,FG,SURF,12,()->setDelay(delay-500,val)),0,46,1);
+        put(tuning,val,100,46);
+        put(tuning,btn("+ 0.5초",14,FG,SURF,12,()->setDelay(delay+500,val)),0,46,1);
+        put(s.body,btn("싱크 초기화",13,SUB,0,12,()->setDelay(0,val)),MATCH_PARENT,44);
+        String[] sizes={"작게","보통","크게","아주 크게"};
+        s.option("글자 크기    "+sizes[sizeIndex],false,()->options("자막 글자 크기",sizes,sizeIndex,i->{sizeIndex=i;prefs.edit().putInt("size",i).apply();styleSub();}));
+        boolean bg=prefs.getBoolean("dark",true);
+        s.option("검은색 자막 배경    "+(bg?"켜짐":"꺼짐"),bg,()->{prefs.edit().putBoolean("dark",!bg).apply();styleSub();});
+        s.option("내장 자막 선택",false,()->trackMenu(true));
+        if(previewing&&!busyHere())s.option("미리보기 종료 · 기존 자막 복원",true,()->{
+            File f=CaptionService.file(this,data.uri);
+            cues=Subs.load(f.isFile()?f:CaptionService.partial(this,data.uri));Speech.paginate(cues);
+            previewing=false;refreshRows();
+        });
+        if(!busyHere() && CaptionService.partial(this,data.uri).isFile())s.option("중지한 자막 임시본 열기",false,()->{
+            ArrayList<Cue> draft=Subs.load(CaptionService.partial(this,data.uri));
+            if(draft.isEmpty()){toast("임시 자막이 비어 있습니다.");return;}previewing=false;cues=draft;Speech.paginate(cues);showSubs=true;player.setSpuTrack(-1);refreshRows();
+        });
+        if(!busyHere()&&!cues.isEmpty())s.option("저장된 자막 삭제",false,()->confirm("자막 삭제","이 영상에 연결된 앱 내 자막과 임시본이 삭제됩니다. 내보낸 파일은 유지됩니다.","삭제",()->replaceWith(new ArrayList<>(),"자막을 삭제했습니다.")));
+        s.show();
+    }
+    void selectLang(int v){lang=v;prefs.edit().putInt("lang",lang).apply();}
+    void generate(){generate(false);}
+    void generate(boolean japan){
+        if(live!=null){confirm("전체 자막 생성","실시간 임시 자막을 닫고 백그라운드 생성 설정을 엽니다. 필요한 자막은 먼저 저장하세요.","설정 열기",()->{if(live!=null)toggleLive();generate(japan);});return;}
+        if(data==null)return;
+        Work w=CaptionService.current;
+        if(w!=null&&!w.done){
+            if(!w.uri.equals(data.uri)){
+                confirm("다른 영상의 자막을 만들고 있습니다.","한 번에 한 영상씩 처리할 수 있습니다.","진행 중인 영상 보기",()->select(w.uri));return;
+            }
+            Sheet sh=new Sheet("AI 자막 생성 중");
+            sh.desc(w.display()+"   ·   "+w.remaining()+"   ·   "+w.count+"개 완성\n\n"+clock(w.now)+" / "+clock(w.total)+"\n완성된 문장은 바로 재생하고 저장할 수 있습니다. 중지하면 임시본으로 보관됩니다.");
+            sh.option("계속 생성하기",true,()->{});
+            sh.option("생성 중지",false,()->{if(!w.done){w.cancel();toast("현재 작업을 중지하고 있습니다.");}});sh.show();return;
+        }
+
+        final long t=atEnd?0:position;
+        final int[] mode={0},quality={japan?0:prefs.getInt("retry13",0)},track={0};
+        Sheet sh=new Sheet(japan?"일본어 → 한국어 자막":"AI 자막 생성");
+        final VideoData forVideo=data;
+        Intent resume=CaptionService.resumeJob(this,data.uri,data.title);
+        if(resume!=null){
+            sh.option(clock(resume.getLongExtra("from",0))+"부터 이어 만들기",false,()->requestJob(resume));
+            if(resume.getIntExtra("model",0)==1||resume.getBooleanExtra("careful",false)){
+                sh.option("Base · 속도 균형으로 이어 만들기",false,()->requestJob(resume.putExtra("model",0).putExtra("careful",false)));
+            }
+            sh.desc("이어 만들기는 중단 당시의 언어를 유지합니다. 아래에서 새로 시작하면 임시본을 교체합니다.");
+        }
+        int[] src={japan?3:lang},dst={japan?1:prefs.getInt("target",1)},model={japan?jpModel():prefs.getInt("model",0)};
+        File oldDraft=CaptionService.partial(this,data.uri);
+        boolean oldPreview=CaptionService.checkpoints(this,data.uri).getLong("end",0)>0;
+        if(oldPreview&&oldDraft.isFile())sh.desc("이전 버전의 미리보기 임시본은 전체 자막으로 이어 만들 수 없습니다. 전체 생성을 새로 시작하세요.");
+        boolean legacy=!oldPreview&&resume==null&&oldDraft.isFile()&&oldDraft.length()>0;
+        CheckBox recovery=new CheckBox(this);
+        if(legacy){
+            recovery.setText("이전 임시본 마지막 자막부터 이어 만들기");
+            recovery.setTextColor(MINT);
+            put(sh.body,recovery,MATCH_PARENT,WRAP_CONTENT);
+            sh.desc("이전 버전 임시본은 아래 언어와 트랙을 직접 맞춰 주세요. 선택하면 분석 구간 대신 마지막 자막 이후부터 끝까지 처리합니다.");
+        }
+        sh.desc("영상을 닫거나 화면을 꺼도 계속 생성합니다. 알림에서 남은 시간을 확인할 수 있습니다.");
+        if(japan){
+            put(sh.body,one("음성 인식",14,SUB,true),MATCH_PARENT,32);
+            choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"빠르게  ·  Base",SmallModel.SMALL.ready(this)?"정확하게  ·  Small":"Small  ·  190MB"},model,()->{});
+            gap(sh.body,5);
+            boolean on=prefs.getBoolean("direct15",true);
+            boolean installed=JaKoPack.ready(JaKoPack.directory(getNoBackupFilesDir()));
+            sh.desc((on&&installed?"일한 ONNX 우선":on?"일한 모델 준비 중에는 ML Kit 사용":"ML Kit 사용")+
+                (on&&!installed?" · 전용 모델 약 321MB, 무료 네트워크에서 자동 설치":"")+
+                (!installed||!on?" · ML Kit 최초 약 89MB":"")+
+                (!SmallModel.SMALL.ready(this)?" · Small 선택 시 190MB 추가 다운로드":""));
+        }else languageControls(sh,src,dst,model);
+        ArrayList<String> tracks=new ArrayList<>();
+        Playback.Track[] sources=loaded?player.getAudioTracks():null;
+        if(sources!=null)for(Playback.Track a:sources)if(a.id>=0){
+            if(player.getAudioTrack()==a.id)track[0]=tracks.size();tracks.add(a.name==null?"오디오 "+(tracks.size()+1):a.name);
+        }
+        if(tracks.size()>1){
+            TextView tr=btn("소리     "+tracks.get(track[0]),14,FG,SURF,12,()->{});tr.setGravity(CENTER_VERTICAL);pad(tr,14,0,0);
+            tr.setOnClickListener(v->options("분석할 오디오 트랙",tracks.toArray(new String[0]),track[0],i->{track[0]=i;tr.setText("소리     "+tracks.get(i));}));
+            put(sh.body,tr,MATCH_PARENT,49);gap(sh.body,9);
+        }
+        put(sh.body,one("분석 구간",14,SUB,true),MATCH_PARENT,33);
+        String[] ranges={"영상 전체","현재부터","1분 미리보기"};
+        LinearLayout rangesBar=put(sh.body,row(),MATCH_PARENT,45);
+        TextView explanation=txt("처음부터 끝까지 분석합니다.",13,DIM,false);
+        String[] notes={"처음부터 끝까지 분석합니다.",clock(t)+"부터 끝까지 분석합니다.",clock(t)+"부터 최대 1분을 분석합니다."};
+        choices(rangesBar,ranges,mode,()->explanation.setText(notes[mode[0]]));pad(explanation,0,8,10);put(sh.body,explanation,MATCH_PARENT,WRAP_CONTENT);
+        put(sh.body,one("인식 방식",14,SUB,true),MATCH_PARENT,32);
+        LinearLayout qualityBar=put(sh.body,row(),MATCH_PARENT,44);
+        choices(qualityBar,new String[]{"속도 균형","추가 재시도"},quality,()->{});
+        gap(sh.body,7);sh.desc(japan?"긴 영상은 속도 균형과 1분 미리보기로 먼저 확인하세요.":"추가 재시도는 같은 모델로 인식 후보를 더 비교합니다. 긴 영상은 속도 균형으로 1분 미리보기를 먼저 확인하세요.");
+        if(!cues.isEmpty()){
+            TextView warn=put(sh.body,txt("1분 미리보기는 저장된 자막과 싱크를 유지합니다. 다른 구간은 완료 시 기존 자막을 교체합니다.",13,0xffffc693,false),MATCH_PARENT,WRAP_CONTENT);pad(warn,0,0,12);
+        }
+        put(sh.body,primary("자막 생성 시작",()->{
+            sh.dia.dismiss();
+            if(data!=forVideo){toast("선택한 영상이 바뀌었습니다. 자막 생성을 다시 열어 주세요.");return;}
+            Work active=CaptionService.current;if(active!=null&&!active.done)return;
+            long start=mode[0]==0?0:t,end=mode[0]==2?t+60000:0;
+            if(!japan){
+                selectLang(src[0]);
+                prefs.edit().putInt("target",dst[0]).putInt("model",model[0]).putInt("retry13",quality[0]).apply();
+            }
+            Intent job=new Intent(this,CaptionService.class).setData(data.uri).putExtra("lang",CODES[src[0]]).putExtra("target",CODES[dst[0]]).putExtra("model",model[0]).putExtra("title",data.title).putExtra("track",track[0])
+                .putExtra("from",start).putExtra("end",end).putExtra("duration",duration).putExtra("careful",quality[0]==1);
+            if(recovery.isChecked()){
+                Uri u=data.uri;
+                io.execute(()->{
+                    ArrayList<Cue> old=Subs.load(oldDraft);
+                    h.post(()->{
+                        if(data==null||!u.equals(data.uri))return;
+                        if(old.isEmpty()){toast("임시본을 읽을 수 없습니다.");return;}
+                        long from=old.get(old.size()-1).b;
+                        if(duration>0&&from>=duration-200){toast("임시본이 끝까지 생성되어 있습니다. 자막 설정에서 열어 주세요.");return;}
+                        requestJob(job.putExtra("resume",true).putExtra("from",from).putExtra("end",0L));
+                    });
+                });
+            }else requestJob(job);
+        }),MATCH_PARENT,52);
+        sh.show();
+    }
+    void requestJob(Intent job){
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){
+            permissionJob=job;
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},83);
+        }else startJob(job);
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] perms,int[] grants){
+        super.onRequestPermissionsResult(code,perms,grants);
+        if(code==84){
+            if(grants.length==0||grants[0]!=0)toast("알림 없이 앱에서 진행 상황을 확인하세요.");
+            if(prefs.getBoolean("direct15",true))PackJob.schedule(this,true,packMobile);
+            return;
+        }
+        if(code!=83||permissionJob==null)return;
+        Intent job=permissionJob;permissionJob=null;
+        if(grants.length==0||grants[0]!=0)toast("알림이 꺼져 있어 앱에서 진행 상태를 확인하세요.");
+        startJob(job);
+    }
+    void startJob(Intent job){
+        try{
+            startForegroundService(job);
+            if(data!=null&&data.uri.equals(job.getData())){
+                awaiting=true;aiBtn.setText("AI 준비 중");showSubs=true;if(loaded)player.setSpuTrack(-1);
+            }
+        }catch(Exception ex){toast("자막을 시작하지 못했습니다. 앱 화면에서 다시 시도해 주세요.");}
+    }
+    void choices(LinearLayout strip,String[] values,int[] index,Runnable changed){
+        for(int i=0;i<values.length;i++){
+            final int n=i;
+            TextView b=btn(values[i],13,FG,SURF,11,()->{index[0]=n;paintChoices(strip,n);changed.run();});
+            b.setPadding(d(2),0,d(2),0);
+            if(Build.VERSION.SDK_INT>=26)b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            put(strip,b,0,MATCH_PARENT,1);if(i>0)margins(b,6,0,0,0);
+        }
+        paintChoices(strip,index[0]);
+    }
+    void paintChoices(LinearLayout p,int n){
+        for(int i=0;i<p.getChildCount();i++){
+            TextView b=(TextView)p.getChildAt(i);b.setTextColor(i==n?FG:SUB);b.setBackground(box(i==n?0xff954435:SURF,11));b.setSelected(i==n);
+        }
+    }
+    void watchWork(){
+        if(live!=null)return;
+        Work w=CaptionService.current;
+        if(data==null){
+            if(homePack!=null){String summary=modelSummary();if(!summary.contentEquals(homePack.getText()))homePack.setText(summary);}
+            if(homeJob!=null){boolean active=w!=null&&!w.done;homeJob.setVisibility(active?View.VISIBLE:View.GONE);
+                if(active)homeJob.setText("AI 자막 생성 중   "+w.percent()+"%  ·  "+w.remaining());}
+            return;
+        }
+        if(w==null||!w.uri.equals(data.uri))return;
+        if(observed!=w){
+            observed=w;seenCount=-1;doneSeen=w.done&&!awaiting;awaiting=false;
+            if(doneSeen)return;
+        }
+        if(doneSeen)return;
+        boolean done=w.done;
+        progress.setVisibility(done?View.GONE:View.VISIBLE);progress.setIndeterminate(w.total<=w.from||w.now<=w.from);progress.setProgress(w.percent());
+        banner.setVisibility(done?View.GONE:View.VISIBLE);banner.setText(w.display()+"  ·  "+w.remaining());
+        aiBtn.setText(done?"AI 자막 생성":w.stop?"중지 중":w.now<=w.from?"생성 중  ·  중지":"생성 중  "+w.percent()+"%");
+        if(!done&&seenCount!=w.count){
+            seenCount=w.count;previewing=w.preview();cues=w.copy();refreshRows();
+        }
+        if(done){
+            doneSeen=true;
+            previewing=w.preview()&&w.count>0;
+            if(w.saved || w.count>0){cues=w.copy();if(w.saved){delay=0;prefs.edit().remove(data.key+"-delay").apply();}}
+            else {cues=Subs.load(CaptionService.file(this,data.uri));Speech.paginate(cues);}
+            aiBtn.setText("AI 자막 생성");refreshRows();toast(w.message);
+        }
+    }
+    Live live;
+    TextView liveLabel,liveLanguage;
+    android.widget.Switch liveSwitch;
+    int liveLang,priorTrack,liveTarget;
+
+    static final String[] OUTPUT=LANG.clone();
+    static {OUTPUT[0]="원어 그대로";}
+    String pair(){return LANG[liveLang]+(liveTarget==0?"":"→"+OUTPUT[liveTarget]);}
+    long priorDelay;
+    boolean priorShow,waiting;
+    ArrayList<Cue> priorLines;
+    void liveUI(){
+        liveSwitch.setChecked(live!=null);
+        liveLanguage.setText(pair()+" ▾");
+        String label="실시간 자막",detail="";
+        if(live!=null){
+            label=live.failed?"중단 · 자막 유지":live.done?"실시간 · 완료":live.phase;
+            if(live.done){
+                if(liveTarget!=0)detail=CaptionStatus.counts(live.failed,live.directCount,live.backupCount,live.originalCount)+(live.phraseCount>0?" · 사전 "+live.phraseCount:"");
+            }else{
+                if(!live.usage.isEmpty())label+=" · "+live.usage;
+                if(live.japanese&&liveTarget==1&&!PackJob.state.isEmpty())detail="일한 모델 "+PackJob.state;
+                else if(live.japanese&&liveTarget==1){
+                    long lead=(live.until-position)/1000;
+                    detail=(liveModel==1?"Small":liveModel==2?"Tiny":"Base")+"  ·  "+(lead>0?lead+"초 앞까지 준비됨":lead<-1?(-lead)+"초 지연":waiting?"자막 기다리는 중":"실시간 번역");
+                }
+            }
+        }
+        liveDetail.setText(detail);liveDetail.setVisibility(detail.isEmpty()?View.GONE:View.VISIBLE);
+        liveLabel.setText(label);
+        liveLabel.setTextColor(live==null?FG:MINT);
+    }
+    void chooseLive(){
+        Sheet sh=new Sheet("실시간 자막 설정");
+        boolean previousDirect=prefs.getBoolean("direct15",true);
+        int[] src={liveLang},dst={liveTarget},quality={liveModel};
+        languageControls(sh,src,dst,quality);
+        int[] sync={waitSync?0:1};
+        choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자막 기다리기","영상 우선"},sync,()->{});
+        sh.desc("영상 우선은 언어팩 준비 중에도 재생됩니다. 이미 지나간 자막은 목록에서 확인하세요. 대기 중 재생 버튼으로도 전환할 수 있습니다.");
+        put(sh.body,primary("설정 적용",()->{
+            sh.dia.dismiss();
+            boolean restart=previousDirect!=prefs.getBoolean("direct15",true)||src[0]!=liveLang||dst[0]!=liveTarget||quality[0]!=liveModel;
+            liveLang=src[0];liveTarget=dst[0];liveModel=quality[0];waitSync=sync[0]==0;if(!waitSync)releaseWait();
+            prefs.edit().putInt("liveLang",liveLang).putInt("liveTarget",liveTarget).putBoolean("sync",waitSync).putInt("liveModel",liveModel).apply();
+            if(restart&&live!=null)restartLive();else liveUI();
+        }),MATCH_PARENT,50);
+        sh.show();
+    }
+    void requestPack(boolean mobile){
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0&&!prefs.getBoolean("packAsked",false)){
+            prefs.edit().putBoolean("packAsked",true).apply();packMobile=mobile;
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},84);
+        }else PackJob.schedule(this,true,mobile);
+    }
+    void clearOnnx(){
+        Work w=CaptionService.current;
+        if(live!=null&&!live.done||w!=null&&!w.done){toast("자막 작업을 마치고 다시 시도하세요.");return;}
+        JaKoOnnxTranslator.trim();toast("메모리 캐시 해제 요청 · 설치 파일 유지");
+    }
+    void languageControls(Sheet sh,int[] src,int[] dst,int[] model){
+        modelControls(sh,src,dst,model,false);
+    }
+    void modelControls(Sheet sh,int[] src,int[] dst,int[] model,boolean packOnly){
+        String[] heads={"원어 음성","자막 언어","인식 모델"};
+        String[][] labels={LANG,OUTPUT,{"기본 · Base",SmallModel.SMALL.ready(this)?"고정확도 · Small":"Small (190MB)",SmallModel.TINY.ready(this)?"속도 우선 · Tiny":"속도 우선 · Tiny (32MB)"}};
+        int[][] vals={src,dst,model};
+        TextView[] fields=new TextView[3];
+        LinearLayout translation=col();
+        CheckBox direct=new CheckBox(this);
+        direct.setText("일한 전용 ONNX 우선 사용");direct.setTextColor(MINT);
+        direct.setChecked(prefs.getBoolean("direct15",true));
+        put(translation,direct,MATCH_PARENT,WRAP_CONTENT);
+        TextView note=txt("전용 모델은 약 321MB입니다. 자동 받기는 요금이 부과되지 않는 네트워크에서 시작합니다. Wi-Fi와 여유 공간 650MB를 권장합니다. 받는 중이거나 오류가 나면 ML Kit(최초 약 89MB)을 사용합니다. 체크를 해제하면 사전 처리 후 ML Kit을 사용합니다. 모델 출처와 조건은 도움말의 오픈소스 라이선스에서 확인하세요.",13,SUB,false);
+        pad(note,4,6,10);put(translation,note,MATCH_PARENT,WRAP_CONTENT);
+        File dir=JaKoPack.directory(getNoBackupFilesDir());
+        TextView pack=btn("",14,MINT,SURF,12,()->{});
+        put(translation,pack,MATCH_PARENT,46);
+        TextView mobile=put(translation,btn("이번만 모바일 데이터 허용",14,MINT,SURF,12,()->requestPack(true)),MATCH_PARENT,46);
+        TextView clear=put(translation,btn("ONNX 메모리 캐시 비우기",14,SUB,SURF,12,this::clearOnnx),MATCH_PARENT,46);
+        Runnable state=()->{
+            mobile.setVisibility(direct.isChecked()&&PackJob.canAllow(this)?View.VISIBLE:View.GONE);
+            clear.setVisibility(direct.isChecked()?View.GONE:View.VISIBLE);
+            boolean ready=JaKoPack.ready(dir);
+            pack.setEnabled(!ready);
+            pack.setText(ready?"일한 전용 모델 설치됨":PackJob.waiting(this)?(JaKoPack.progress.isEmpty()?"Wi-Fi 대기 중":JaKoPack.progress)+" · 중지":
+                JaKoPack.progress.isEmpty()?"지금 받기 · 약 321MB":JaKoPack.progress+" · 다시 받기");
+            pack.setVisibility(direct.isChecked()?View.VISIBLE:View.GONE);
+        };
+        direct.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean("direct15",on).apply();
+            if(!on)PackJob.pause(this);
+            else if(JaKoPack.ready(dir))JaKoOnnxTranslator.preload(dir);
+            else prefs.edit().putBoolean("packPaused",false).apply();
+            state.run();
+        });
+        pack.setOnClickListener(v->{
+            if(PackJob.waiting(this))PackJob.pause(this);
+            else if(!PackJob.offline(this)&&PackJob.metered(this)){
+                Sheet network=new Sheet("번역 모델 다운로드");
+                network.desc("현재 연결은 데이터 요금이 발생할 수 있습니다. 최대 약 321MB를 받습니다.");
+                network.option("Wi-Fi 등 무료 네트워크 대기",true,()->requestPack(false));
+                network.option("이번에 모바일 데이터 허용",false,()->requestPack(true));
+                network.show();
+            }else requestPack(false);
+            state.run();
+        });
+        pack.post(new Runnable(){public void run(){
+            if(!sh.dia.isShowing())return;
+            state.run();pack.postDelayed(this,500);
+        }});
+        if(packOnly){put(sh.body,translation,MATCH_PARENT,WRAP_CONTENT);state.run();sh.desc(JaKoOnnxTranslator.diagnostics());return;}
+        TextView recommend=btn("",14,MINT,CARD,12,()->{});
+        Runnable paint=()->{
+            boolean pair="ja".equals(CODES[src[0]])&&"ko".equals(CODES[dst[0]]);
+            translation.setVisibility(pair||src[0]==0&&dst[0]==1?View.VISIBLE:View.GONE);
+            state.run();
+            if(translation.getVisibility()==View.VISIBLE&&direct.isChecked()&&JaKoPack.ready(dir))
+                JaKoOnnxTranslator.preload(dir);
+            recommend.setVisibility(pair?View.VISIBLE:View.GONE);
+            recommend.setText(model[0]==1?"일본어 → 한국어  ·  Small 선택됨":"일본어 → 한국어  ·  권장 모델 Small 선택");
+            recommend.setEnabled(model[0]!=1);
+        };
+        for(int j=0;j<3;j++){
+            final int i=j;
+            TextView v=btn(heads[i]+"     "+labels[i][vals[i][0]]+"  ▾",15,LIT,SURF,12,()->{});
+            fields[i]=v;
+            v.setOnClickListener(view->options(heads[i],labels[i],vals[i][0],x->{
+                vals[i][0]=x;v.setText(heads[i]+"     "+labels[i][x]+"  ▾");paint.run();
+            }));
+            v.setGravity(CENTER_VERTICAL);pad(v,14,0,0);put(sh.body,v,MATCH_PARENT,49);gap(sh.body,7);
+        }
+        recommend.setOnClickListener(view->{
+            model[0]=1;fields[2].setText(heads[2]+"     "+labels[2][1]+"  ▾");paint.run();
+        });
+        put(sh.body,recommend,MATCH_PARENT,48);put(sh.body,translation,MATCH_PARENT,WRAP_CONTENT);paint.run();
+        sh.desc("일본어 음성은 원어를 일본어로 지정하고 Small(약 190MB)을 권장합니다. Small은 음성 인식용이며 처리 시간이 길어질 수 있습니다. 자동 감지는 구간마다 언어를 확인합니다. 번역 언어팩은 별도입니다.");
+    }
+    void toggleLive(){
+        if(player==null)return;
+        if(live!=null){
+            live.stop();live=null;
+            cues=priorLines;priorLines=null;delay=priorDelay;showSubs=priorShow;
+            if(loaded)player.setSpuTrack(priorTrack);
+            releaseWait();liveUI();refreshRows();info("실시간 자막 끄기");return;
+        }
+        Work w=CaptionService.current;
+        if(awaiting||(w!=null&&!w.done)){toast("진행 중인 AI 자막 생성을 먼저 중지해 주세요.");liveUI();return;}
+        if(atEnd){requestOpen(data.uri,data.title,engine,triedFallback,0,liveLang);return;}
+        priorLines=cues;priorDelay=delay;priorShow=showSubs;
+        priorTrack=loaded?player.getSpuTrack():-1;
+        delay=0;
+        restartLive();
+    }
+    void restartLive(){
+        if(live!=null)live.stop();
+        live=new Live(position);reported=0;
+        cues=new ArrayList<>();showSubs=true;
+        int index=0;
+        if(loaded){
+            player.setSpuTrack(-1);
+            Playback.Track[] tracks=player.getAudioTracks();
+            int n=0;
+            if(tracks!=null)for(Playback.Track t:tracks)if(t.id>=0){
+                if(player.getAudioTrack()==t.id)index=n;
+                n++;
+            }
+        }
+        if(waitSync&&ready&&player.isPlaying()){waiting=true;player.pause();}
+        liveUI();refreshRows();info(waiting?"자막 준비 중 · ▶ 영상 먼저 보기":LANG[liveLang]+" 자막 준비 중");
+        live.start(getApplicationContext(),data.uri,CODES[liveLang],CODES[liveTarget],liveModel,index,this);
+    }
+    void releaseWait(){
+        if(waiting&&resumed){waiting=false;if(ready&&!atEnd&&!player.isPlaying())startPlayback();}
+    }
+    public void publish(Live job,ArrayList<Cue> lines,long until){
+        if(job!=live)return;
+        job.until=Math.max(job.until,until);cues.addAll(lines);if(job.originalCount>0&&reported==0){reported=job.originalCount;toast("일부 자막은 번역하지 못해 원문을 표시합니다.");}
+        if(job.until>position)releaseWait();liveUI();refreshRows();
+    }
+    public void complete(Live job,int rc){
+        if(job!=live)return;
+        if(rc!=0){job.done=true;job.failed=true;releaseWait();liveUI();refreshRows();toast(rc==9?"번역 실패 · 원어 지정과 언어팩 연결을 확인하세요.":rc==10?"모델 다운로드 실패 · 공간과 연결을 확인하거나 Base를 선택하세요.":rc==3?"음성 트랙을 찾을 수 없습니다.":"이 구간의 음성을 인식할 수 없습니다.");return;}
+        job.done=true;releaseWait();liveUI();refreshRows();
+    }
+}

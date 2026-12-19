@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"/../../..
+mkdir -p build/onnx-qa
+D=build/onnx-qa
+if [[ ! -e $D/ort.jar ]]; then curl -fLsS https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime/1.22.0/onnxruntime-1.22.0.jar -o $D/ort.jar; fi
+if [[ ! -e $D/json.jar ]]; then curl -fLsS https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o $D/json.jar; fi
+echo "41bb3b51b6a2e489cd39f538d5a1c74e4333845ab1ccad63e752b6f19ebeee45  $D/ort.jar" | sha256sum -c -
+echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $D/json.jar" | sha256sum -c -
+bash project/morph.sh host
+CL=$D/ort.jar:$D/json.jar:$D
+java -m jdk.compiler/com.sun.tools.javac.Main -cp "$CL:tools/android-35/android.jar:$(echo build/ml/out/*.jar | tr ' ' ':')" -d "$D" project/src/kr/moa/cine/{Engine,TextTranslator,JaKo*,CaptionTranslator,MlKitTranslator,Subs,Speech,Sentences,Japanese}.java project/test/onnx/*.java
+run_java(){ java -Djava.library.path=build/host -cp "$CL" "kr.moa.cine.$@"; }
+pack=${1:-build/onnx-qa/pack}
+if [[ ! -f "$pack/ready" ]];then run_java Install "$pack";fi
+shift || true
+run_java Faults "$pack"
+for f in project/assets/japanese.mp4 "$@";do
+ for mode in live preview full;do
+    echo "CASE $f $mode"
+    run_java Direct "$pack" downloads/ggml-small-q5_1.bin "$mode" < "$f"
+ done
+done
