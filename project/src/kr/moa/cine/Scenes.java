@@ -62,8 +62,12 @@ final class Scenes {
             JSONObject body=new JSONObject().put("story",story.confirmed(tr.personal)).put("before",cache.before(s.a,8)).put("lines",lines).put("after",after);
             JSONObject response=DeadlineRouter.run(gem,body,send,clock,()->tr.cancel.stopped()||retired.getAsBoolean(),(c,text)->{
                 result.put(c.a,text);
-                boolean deep=gem.peer!=null&&"ok".equals(gem.peer.reason());
-                if(deep){tr.deepCount++;gem.route="DeepL 대신 번역 중";}else tr.directCount++;
+                boolean deep=!gem.draftReason.isEmpty();
+                if(deep){
+                    tr.deepCount++;tr.lastSwitch=gem.draftReason;
+                    if("표시 임박".equals(gem.draftReason))tr.lateLines++;else tr.errorLines++;
+                    gem.route="DeepL 대신 번역 중";
+                }else tr.directCount++;
                 cache.put(c.a,c.b,c.text,text,speaker(c,0),deep?"DeepL":"ONNX",1);
                 if(clock!=null&&tr.partial!=null){
                     ArrayList<Cue> draft=new ArrayList<>();draft.add(new Cue(c.a,c.b,text,c.text));Speech.paginate(draft);
@@ -73,7 +77,7 @@ final class Scenes {
             if(response!=null){
                 answer=OnlineTranslator.accept(response,lines);
                 story.merge(response.optJSONObject("story"));cache.story(story.data.toString());
-                tr.onlineFailure="";
+                tr.onlineFailure="";gem.route="";
             }else{tr.onlineFailure=gem.problem();tr.onlineName="Gemini";}
         }catch(Exception ignored){tr.onlineFailure="장면 응답 확인 필요";}
         gem.advance(s.b);if(retired.getAsBoolean()&&answer.isEmpty())return;
@@ -89,9 +93,10 @@ final class Scenes {
             if(ko==null&&first!=null){
                 try{if(tr.primary!=null)ko=tr.primary.translate("ja",Japanese.translationInput(c.text));}catch(Exception ignored){}
                 if(ko!=null)tr.directCount++;
+                else if(tr.backup!=null&&!tr.cancel.stopped())try{ko=tr.backup.translate("ja",Japanese.translationInput(c.text));if(ko!=null)tr.backupCount++;}catch(Exception ignored){}
             }
             if(ko==null){ko=c.text;tr.originals++;}
-            if(confirmed&&first!=null)tr.onlineCount++;
+            if(confirmed&&first!=null){tr.onlineCount++;tr.gemLines++;}
             cache.put(c.a,c.b,c.text,ko,speaker(c,0),confirmed?(first==null?"memory":"Gemini"):"draft",confirmed?2:1);
             if(clock==null||DeadlineRouter.replace(c.a,clock.getAsLong(),shown.contains(c.a)))SubtitleTimeline.merge(out,Collections.singletonList(new Cue(c.a,c.b,ko,c.text)));
         }

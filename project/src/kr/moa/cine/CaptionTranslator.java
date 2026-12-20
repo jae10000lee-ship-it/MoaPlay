@@ -29,7 +29,8 @@ final class CaptionTranslator implements AutoCloseable {
         return s==null&&memory!=null?memory.recall(text):s;
     }
     TextTranslator online,llm;
-    int onlineCount,llmCount,deepCount;
+    int onlineCount,llmCount,deepCount,lateLines,errorLines,gemLines;
+    String lastSwitch="";
     java.util.function.BooleanSupplier record=()->false;
     String fileHash="";
     void video(String key,long start){
@@ -167,6 +168,14 @@ final class CaptionTranslator implements AutoCloseable {
             g.emit(rows,text);
             if(pair&&memory!=null&&text!=null){
                 boolean gem="online".equals(used)&&online instanceof OnlineTranslator&&((OnlineTranslator)online).gemUsed();
+                if(gem)gemLines++;
+                else if("online".equals(used)&&online instanceof OnlineTranslator){
+                    OnlineTranslator api=(OnlineTranslator)online;
+                    if((api.usedPeer?api.peer:api).provider==1){
+                        deepCount++;
+                        if(api.usedPeer){errorLines++;lastSwitch=api.route;}
+                    }
+                }
                 memory.retain(g.a,g.b,g.text,text,gem?"Gemini":used,gem?2:1);
             }
             if(pair&&text!=null&&rows.size()>before){

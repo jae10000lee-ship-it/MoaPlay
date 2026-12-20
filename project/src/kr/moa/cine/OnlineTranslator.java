@@ -187,7 +187,7 @@ final class OnlineTranslator implements TextTranslator {
         if(testOnly)return false;
         if(provider==3&&stored("geminiBlockedUntil")>System.currentTimeMillis()){last="daily";return true;}
         if(System.nanoTime()<openUntil){last="circuit";return true;}
-        if(disabled||System.nanoTime()<retry){last="unavailable";return true;}
+        if(disabled||System.nanoTime()<retry){last=!disabled&&quotaOrBusy?"http_429":"unavailable";return true;}
         return false;
     }
     JSONObject request(String url,String auth,JSONObject body,int timeout)throws Exception{
@@ -236,6 +236,15 @@ final class OnlineTranslator implements TextTranslator {
                     modelUsed=other;dailySwitch=true;continue;
                 }
                 if(code==429&&provider==3&&h.minute&&!limited){limited=true;pause(Math.max(1000,h.retryAfterMs));continue;}
+                if(scene&&provider==3&&!switched&&(code==404||code==400&&msg.contains("model")&&msg.contains("not found"))){
+                    String original=modelUsed;
+                    try{
+                        catalog=null;modelUsed=pickModel(original);
+                        switched=modelChanged=true;switchCode=code;
+                        store.put("gemModelCode",""+code);store.put("gemModel",modelUsed);store.put("gemModelAt",""+System.currentTimeMillis());
+                        continue;
+                    }catch(Exception noAlternative){throw failure;}
+                }
                 if(scene)throw failure;
                 if(provider==3&&!batchMode&&(peer!=null||audio)&&(failure instanceof SocketTimeoutException||handoff("http_"+code)))throw failure;
                 if(probe||n>=3||provider==3&&peer!=null&&(code==429||code==503))throw failure;
@@ -312,7 +321,7 @@ final class OnlineTranslator implements TextTranslator {
     public String providerName(){return NAMES[provider];}
     public String reason(){return last;}
     public String problem(){
-        switch(last){
+        switch("unavailable".equals(last)&&disabled?disabledReason:last){
             case "no_model":return "사용 가능한 Gemini 모델 없음";
             case "budget":return "Gemini 추정 예산 상한 도달";
             case "daily":return "AI 오늘 한도 · "+new java.text.SimpleDateFormat("HH:mm",Locale.KOREA).format(new Date(tomorrow()))+" 재개";
@@ -340,7 +349,7 @@ final class OnlineTranslator implements TextTranslator {
     boolean gemUsed(){return (usedPeer&&peer!=null?peer.provider:provider)==3;}
     OnlineTranslator peer;
     boolean usedPeer,quota456;
-    String route="";
+    String route="",draftReason="";
     CostMeter meter;
     void bind(String video,long from){
         meter=new CostMeter(store,video,from);
