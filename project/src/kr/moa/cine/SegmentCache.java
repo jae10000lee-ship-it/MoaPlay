@@ -84,6 +84,17 @@ final class SegmentCache implements SubtitleTimeline.Memory {
         }
         Speech.paginate(rows);return rows;
     }
+    String story(){
+        try(Cursor c=db.rawQuery("SELECT json FROM story WHERE media=?",new String[]{media})){return c.moveToFirst()?c.getString(0):"{}";}
+    }
+    void story(String json){db.execSQL("INSERT OR REPLACE INTO story VALUES(?,?)",new Object[]{media,json});}
+    org.json.JSONArray before(long start,int n)throws org.json.JSONException{
+        org.json.JSONArray a=new org.json.JSONArray();
+        try(Cursor c=db.rawQuery("SELECT speaker,ko FROM seg WHERE media=? AND track=? AND t0<? AND state=2 ORDER BY t0 DESC LIMIT ?",args(start,n))){
+            if(c.moveToLast())do{a.put(new org.json.JSONObject().put("s",c.getString(0)).put("ko",c.getString(1)));}while(c.moveToPrevious());
+        }
+        return a;
+    }
     void exportSrt(File file)throws IOException{
         ArrayList<Cue> list=range(0,Long.MAX_VALUE);
         if(list.isEmpty())throw new IOException();save(file,list);

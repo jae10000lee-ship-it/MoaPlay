@@ -35,8 +35,11 @@ final class Live {
     void updateCounts(CaptionTranslator tr){
         directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
     }
+    volatile boolean paused;
+    long lead=Lookahead.LIMIT_MS;
+    BatteryManager power;
     synchronized void pace(long pos){
-        while(!retired&&!canceled && Lookahead.full(pos,clock))try{wait(400);}catch(InterruptedException ex){stop();}
+        while(!retired&&!canceled && pos-clock>=lead&&!paused&&(power==null||!power.isCharging()))try{wait(400);}catch(InterruptedException ex){stop();}
     }
     volatile boolean audioMode;
     int cloudCount;
@@ -152,6 +155,8 @@ final class Live {
             if(canceled)return;
             int rc=7;
             Context app=context.getApplicationContext();
+            lead=1000L*app.getSharedPreferences("moa",0).getInt("ahead198",90);
+            power=app.getSystemService(BatteryManager.class);
             if(pair){
                 try{
                     cache=SegmentCache.get(app,uri,track);
@@ -191,7 +196,10 @@ final class Live {
                     updateCounts(tr);
                     ui.post(()->{if(!canceled)listener.publish(Live.this,out,edge);});
                 };
+                Scenes scenes=Scenes.open(cache,tr,resume);
                 Engine recognizer=new Engine(){
+                    boolean async(){return true;}
+                    String names(){return scenes==null?"":scenes.story.prompt();}
                     ArrayList<Cue> chunk=new ArrayList<>();
                     byte[] samples(float[] pcm){return sense.recognize(pcm);}
                     ArrayList<Cue> raw=new ArrayList<>();
@@ -202,7 +210,7 @@ final class Live {
                     }
                     void preview(long t){
                         if(t<=from||canceled)return;
-                        ArrayList<Cue> copy=raw;raw=new ArrayList<>();Speech.paginate(copy);
+                        pace(t);if(retired)return;ArrayList<Cue> copy=raw;raw=new ArrayList<>();Speech.paginate(copy);
                         ui.post(()->{
                             if(canceled)return;
                             drafts.addAll(copy);
@@ -220,14 +228,15 @@ final class Live {
                     void onProgress(long t,long total){
                         if(canceled||retired||t<=resume)return;
                         ArrayList<Cue> out=chunk;chunk=new ArrayList<>();
-                        long ready=tr.window(out,src,t,flushing||total>0&&t>=total-25);if(canceled)return;cover(ready);updateCounts(tr);phase="인식 중";
+                        boolean end=flushing||total>0&&t>=total-25;
+                        long ready=scenes==null?tr.window(out,src,t,end):scenes.feed(out,t,total,end,pitch);if(canceled)return;cover(ready);updateCounts(tr);phase="인식 중";
                         if(ready<=from&&out.isEmpty())return;
                         ui.post(()->{if(!canceled)listener.publish(Live.this,out,ready);});
-                        pace(ready);
+
                     }
                 };
                 if(!enter())return;
-                rc=recognizer.transcribe(fd.getFd(),path,"live/"+lang,track,resume,0,false,()->tr.sentences.pending==null?0:tr.latest);
+                rc=recognizer.transcribe(fd.getFd(),path,"live/"+lang,track,resume,0,false,()->scenes!=null&&!scenes.builder.pending.isEmpty()?scenes.builder.pending.get(scenes.builder.pending.size()-1).b:tr.sentences.pending==null?0:tr.latest);
             }catch(Throwable ex){android.util.Log.e("MoaPlay","Live captions",ex);}
             finally{synchronized(this){inside=false;}}
             final int result=(model==3?!SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir())):model!=0&&!SmallModel.at(model).ready(context))?10:rc;

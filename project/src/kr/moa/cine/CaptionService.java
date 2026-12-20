@@ -112,7 +112,7 @@ public final class CaptionService extends Service {
         String display(){return message+(japanese&&"ko".equals(target)?PackJob.suffix():"");}
         int percent(){return total<=from?0:(int)Math.max(0,Math.min(done?100:99,(now-from)*100/(total-from)));}
         synchronized ArrayList<Cue> copy(){return new ArrayList<>(lines);}
-        synchronized void add(List<Cue> c){lines.addAll(c);count=lines.size();}
+        synchronized void add(List<Cue> c){SubtitleTimeline.merge(lines,c);count=lines.size();}
         void cancel(){stop=true;try{Engine.interrupt(true);}catch(Throwable ignored){}}
     }
     static File file(Context c,Uri u){return new File(c.getFilesDir(),SegmentCache.key(c,u)+".srt");}
@@ -218,7 +218,10 @@ public final class CaptionService extends Service {
             // Publish translated phrases promptly, but checkpoint only complete windows.
             if("ko".equals(w.target)&&("ja".equals(w.lang)||"auto".equals(w.lang)))
                 tr.partial=(out,edge)->{if(!w.stop){w.add(out);w.now=edge;w.originals=priorOriginals+tr.originals;}};
+            Scenes scenes=Scenes.open(cache,tr,w.from);
             Engine engine=new Engine(){
+                String names(){return scenes==null?"":scenes.story.prompt();}
+                boolean async(){return scenes!=null;}
                 long covered=w.from;
                 byte[] samples(float[] pcm){return sense.recognize(pcm);}
                 long setup;
@@ -236,7 +239,8 @@ public final class CaptionService extends Service {
                 void onProgress(long t,long total){
                     if(w.stop)return;
                     if(t<=w.from){w.estimate.begin(SystemClock.elapsedRealtime(),t);return;}
-                    t=tr.window(chunk,src,t,flushing||total>0&&t>=total-25);
+                    boolean end=flushing||total>0&&t>=total-25||w.end>0&&t>=w.end-25;
+                    t=scenes==null?tr.window(chunk,src,t,end):scenes.feed(chunk,t,total,end,pitch);
                     if(w.stop)return;
                     if(cache!=null){cache.cover(covered,t,total);covered=t;}
                     w.originals=previous+tr.originals;
@@ -251,7 +255,7 @@ public final class CaptionService extends Service {
                     if(t>w.from || now-lastNotif>2200){lastNotif=now;try{nm.notify(ID,notice(w));}catch(Exception ignored){}}
                 }
             };
-            int rc=engine.transcribe(fd.getFd(),path,w.lang,w.track,w.from,w.end,w.careful,()->tr.sentences.pending==null?0:tr.latest);
+            int rc=engine.transcribe(fd.getFd(),path,w.lang,w.track,w.from,w.end,w.careful,()->scenes!=null&&!scenes.builder.pending.isEmpty()?scenes.builder.pending.get(scenes.builder.pending.size()-1).b:tr.sentences.pending==null?0:tr.latest);
             if(w.stop)rc=1;
             if(rc==0 && w.count>0){
                 if(!w.preview()){
