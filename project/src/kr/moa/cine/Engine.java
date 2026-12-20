@@ -13,6 +13,7 @@ abstract class Engine {
     }
     static native void interrupt(boolean cancel);
     static native void interruptLive(boolean cancel);
+    native int recognizePcm(float[] pcm,String path,long start);
     native int analyze(int fd,String model,String language,int track,long from,long until,boolean careful);
     // The recognizer may start exactly one window ahead of translation. Deliver every callback
     // in order on a single consumer, and join it before flushing or releasing the model.

@@ -351,14 +351,14 @@ public final class Main extends Ui implements Live.Listener {
         int[] style={prefs.getInt("talk18",0)};
         choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자동","해요체","반말"},style,()->prefs.edit().putInt("talk18",style[0]).apply());
     }
-    static final String[] providers={"Google Cloud v3","DeepL","GPT","Gemini"};
+    static final String[] providers={"Google Cloud v2 / v3","DeepL","GPT","Gemini"};
     void testConnection(OnlineTranslator tr){
         if(tr==null){toast("키를 다시 입력하세요.");return;}
         toast("일본어 예문으로 연결 확인 중");
         new Thread(()->{
             long start=android.os.SystemClock.elapsedRealtime();
             String out=tr.translate("ja","こんにちは");
-            String info=(android.os.SystemClock.elapsedRealtime()-start)+" ms · "+(tr.modelUsed.isEmpty()?tr.modelId():tr.modelUsed)
+            String info=(android.os.SystemClock.elapsedRealtime()-start)+" ms · "+(tr.provider==3?"추론 "+tr.thoughts+"토큰 · ":"")+(tr.modelUsed.isEmpty()?tr.modelId():tr.modelUsed)
                 +(tr.resolved.isEmpty()||tr.resolved.equals(tr.modelUsed)?"":" · 서버 응답 "+tr.resolved);
             String result=out==null?tr.problem()+(tr.detail.isEmpty()?"":" · "+tr.detail):
                 out.matches("(?s).*[가-힣].*")?"연결 성공 · こんにちは → "+out.replace(tr.key,"***"):"연결됨 · 한국어 응답 확인 필요";
@@ -370,23 +370,16 @@ public final class Main extends Ui implements Live.Listener {
         new AlertDialog.Builder(this).setTitle("번역 서비스 선택").setItems(providers,(d,i)->{
             LinearLayout box=col();pad(box,22,8,8);
             EditText secret=new EditText(this),id=new EditText(this);
-            secret.setHint(i==0?"OAuth 액세스 토큰":"API 키");
+            secret.setHint(i==0?"v2 API 키 또는 v3 OAuth 토큰":"API 키");
             secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
             secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             secret.setSaveEnabled(false);box.addView(secret);
             if(i==0||i==3){
-                id.setHint(i==0?"Google Cloud 프로젝트 ID":"Gemini 모델 ID");
+                id.setHint(i==0?"v2는 비워 두세요 · v3 프로젝트 ID":"Gemini 모델 ID");
                 if(i==3){
-                    id.setText(OnlineTranslator.GEMINI);
-                    String[] models={OnlineTranslator.GEMINI,"gemini-2.5-flash-lite","gemini-2.5-pro"};
-                    String[] hints={"권장/균형","초고속/저비용","최고품질"};
-                    for(int j=0;j<3;j++){
-                        final String name=models[j];
-                        put(box,btn(name+" · "+hints[j],13,MINT,SURF,9,()->id.setText(name)),MATCH_PARENT,42);
-                        gap(box,4);
-                    }
-                    put(box,txt("2.5 Flash는 Google이 다른 모델로 자동 연결합니다. 계정에 따라 지원 모델이 다릅니다. 모델 ID를 직접 입력할 수도 있습니다.",12,SUB,false),MATCH_PARENT,WRAP_CONTENT);
-                }
+                    id.setHint("자동 선택 (권장)");
+                    put(box,txt("모델 ID를 비워두면 키로 사용할 수 있는 Flash 모델을 자동 선택합니다. 저장 후 모델 변경에서 목록을 확인하세요.",12,SUB,false),MATCH_PARENT,WRAP_CONTENT);
+                }else put(box,txt("API 키는 프로젝트 ID 없이 v2에서 사용하세요. v3는 프로젝트 ID와 OAuth 토큰이 모두 필요합니다.",12,SUB,false),MATCH_PARENT,WRAP_CONTENT);
                 box.addView(id);
             }
             ScrollView scroll=new ScrollView(this);scroll.addView(box);
@@ -394,7 +387,7 @@ public final class Main extends Ui implements Live.Listener {
                 .setNeutralButton("연결 테스트",null).setPositiveButton("저장 및 켜기",null).show();
             View.OnClickListener submit=v->{
                 String k=secret.getText().toString().trim(),model=id.getText().toString().trim();
-                if(k.isEmpty()||k.matches("(?s).*\\s.*")||i==0&&!model.matches("[a-zA-Z0-9-]+")||i==3&&!model.matches("gemini-[a-zA-Z0-9._-]{1,70}")||!model.isEmpty()&&model.contains(k)){
+                if(k.isEmpty()||k.matches("(?s).*\\s.*")||i==0&&!model.isEmpty()&&!model.matches("[a-zA-Z0-9-]+")||i==3&&!model.isEmpty()&&!model.matches("gemini-[a-zA-Z0-9._-]{1,70}")||!model.isEmpty()&&model.contains(k)){
                     toast("키와 프로젝트 또는 모델 ID를 확인하세요.");return;
                 }
                 if(v==dialog.getButton(-3)){testConnection(new OnlineTranslator(i,k,model,0,Collections.emptyMap(),()->false));return;}
@@ -408,7 +401,7 @@ public final class Main extends Ui implements Live.Listener {
     }
     void consent(boolean realtime,Runnable next){
         confirm((realtime?"실시간":"전체 생성·미리보기")+" 온라인 번역에 동의하시나요?",
-            "일본어 → 한국어 자막을 "+(realtime?"한 문장씩":"한 번에 최대 12문장씩")+" 전송합니다. Google Cloud에는 문장만, DeepL에는 이전 두 문장의 원문·번역도, GPT·Gemini에는 관련 용어·말투도 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 음성은 실시간 전용 모드에 별도 동의한 경우에만 3.5~4초씩 Gemini에 보냅니다. 서비스 요금이 발생할 수 있습니다. 키는 암호화해 저장하며 저장하면 이 모드가 켜집니다. 다른 모드의 켜짐 상태는 유지되며, 켜진 두 모드 모두 새 서비스와 키를 사용합니다. 연결 테스트는 예문 こんにちは를 보냅니다.","동의하고 계속",next);
+            "일본어 → 한국어 자막을 "+(realtime?"한 문장씩":"한 번에 최대 12문장씩")+" 전송합니다. Google Cloud에는 문장만, DeepL에는 이전 두 문장의 원문·번역도, GPT·Gemini에는 관련 용어·말투도 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 음성은 실시간 전용 모드에 별도 동의한 경우에만 3.5~4초씩 Gemini에 보냅니다. 서비스 요금이 발생할 수 있습니다. 키는 암호화해 저장하며 저장하면 이 모드가 켜집니다. 다른 모드의 켜짐 상태는 유지되며, 켜진 두 모드 모두 새 서비스와 키를 사용합니다. Gemini는 사용 가능한 모델 목록을 확인하고 지정 모델을 사용할 수 없으면 다른 Flash 모델을 시도합니다. 연결 테스트는 예문 こんにちは를 보냅니다.","동의하고 계속",next);
     }
     String providerLabel(){
         return providers[prefs.getInt("provider19",0)];
@@ -455,13 +448,21 @@ public final class Main extends Ui implements Live.Listener {
         });
     }
     void selectGemini(){
-        String[] ids={OnlineTranslator.GEMINI,OnlineTranslator.LITE,"gemini-2.5-pro","gemini-flash-latest"};
-        new AlertDialog.Builder(this).setTitle("Gemini 모델 변경 · 키 유지").setItems(ids,(dialog,i)->{
-            try{
-                OnlineKey.changeModel(prefs,ids[i]);
-                toast("모델 변경 · "+ids[i]+" · 다음 작업부터 적용");
-            }catch(Exception e){toast("키 확인 실패 · 기존 설정을 유지합니다.");}
-        }).show();
+        toast("사용 가능한 Gemini 모델 확인 중");
+        new Thread(()->{
+            List<String> ids=new ArrayList<>();ids.add("자동 (권장)");
+            try(OnlineTranslator tr=OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap())){
+                if(tr==null||tr.provider!=3)return;
+                for(String id:tr.models())if(id.contains("flash")&&!id.matches(".*(image|audio|tts|live|robotics).*"))ids.add(id);
+            }catch(Exception e){h.post(()->toast("목록을 불러오지 못했습니다. 연결 테스트를 확인하세요."));}
+            h.post(()->{
+                if(isFinishing()||isDestroyed())return;
+                new AlertDialog.Builder(this).setTitle("Gemini 모델 변경 · 키 유지").setItems(ids.toArray(new String[0]),(dialog,i)->{
+                    try{OnlineKey.changeModel(prefs,i==0?"":ids.get(i));toast("모델 변경 · "+ids.get(i));}
+                    catch(Exception ex){toast("키 확인 실패 · 기존 설정을 유지합니다.");}
+                }).show();
+            });
+        },"Moa-models").start();
     }
     void onlineActions(Sheet sh,boolean realtime){
         TextView modelButton=put(sh.body,btn("",14,MINT,SURF,10,this::selectGemini),MATCH_PARENT,46);
@@ -470,7 +471,7 @@ public final class Main extends Ui implements Live.Listener {
             modelButton.setVisibility(show?View.VISIBLE:View.GONE);
             if(show){
                 String id=prefs.getString("project19","");
-                modelButton.setText("모델 변경 · 현재 "+(id.isEmpty()?OnlineTranslator.GEMINI:id)+" ▼");
+                modelButton.setText("모델 변경 · 현재 "+(id.isEmpty()?"자동":id)+" ▼");
             }
         });
         put(sh.body,btn("서비스 · 모델 · API 키 설정",14,MINT,SURF,10,
@@ -642,10 +643,11 @@ public final class Main extends Ui implements Live.Listener {
         sh.show();
     }
     void help(){
-        Sheet s=new Sheet("모아플레이  1.9.4");
+        Sheet s=new Sheet("모아플레이  1.9.5");
         s.desc("실시간 번역은 영상을 선택하면 바로 일본어 대사를 번역합니다. 자막 만들기는 전체 영상이나 1분 테스트 (저장 안 함)를 선택할 수 있습니다. 내 표현 사전과 회화 보정은 일한 번역 설정에서 관리하세요.");
         s.option("한국어 자막 체험  ·  9초",false,()->select(CaptionService.SAMPLE));
-        s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 바로 재생은 자막을 기다리지 않고 재생합니다. 끄거나 분석 범위 밖으로 이동하면 임시 결과가 사라지므로 필요하면 먼저 저장하세요.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n실시간·일괄 온라인 번역은 각각 동의해야 켜집니다. Gemini 음성 직접 번역을 별도로 켜면 영상의 음성이 약 4초씩 전송되며 API 요금이 발생할 수 있습니다. 선택한 서비스에 자막과 관련 문맥·용어·말투를 전송할 수 있습니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
+        s.desc(CostMeter.summary());
+        s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 바로 재생은 자막을 기다리지 않고 재생합니다. 끄거나 분석 범위 밖으로 이동하면 임시 결과가 사라지므로 필요하면 먼저 저장하세요.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n실시간·일괄 온라인 번역은 각각 동의해야 켜집니다. Gemini 음성 모드에서 오류가 나면 해당 구간만 기기에서 처리하고 자동 복귀를 시도합니다. Gemini 음성 직접 번역을 별도로 켜면 영상의 음성이 약 4초씩 전송되며 API 요금이 발생할 수 있습니다. 선택한 서비스에 자막과 관련 문맥·용어·말투를 전송할 수 있습니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
         s.desc(JaKoOnnxTranslator.diagnostics()+"\n"+LlamaTranslator.diagnostics());
         if(!prefs.getBoolean("direct15",true))s.option("ONNX 메모리 캐시 비우기",false,this::clearOnnx);
         s.option("번역 SDK 라이선스",false,()->{

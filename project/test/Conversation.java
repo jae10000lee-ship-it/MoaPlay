@@ -12,6 +12,7 @@ public class Conversation extends Engine {
     String lang="ja";
     long edge,end;
     int count,lines;
+    Metrics metrics=new Metrics();
     void onLanguage(String language){lang=language;}
     void onText(long a,long b,byte[] bytes){
         speech.add(rows,lang,a,b,new String(bytes,StandardCharsets.UTF_8));
@@ -22,7 +23,7 @@ public class Conversation extends Engine {
         for(Sentences.Group g:groups.collect(rows,lang,t,flushing||total>0&&t>=total-25))
             display.add(new Cue(g.a,g.b,g.text));
         rows.clear();
-        Speech.paginate(display);
+        metrics.rows.addAll(display);Speech.paginate(display);
         for(Cue c:display){
             lines=Math.max(lines,c.text.split("\n").length);
             if(c.a<end||c.b<=c.a||c.b>t||lines>2||c.text.isEmpty())throw new AssertionError(c.text);
@@ -34,6 +35,7 @@ public class Conversation extends Engine {
         Conversation test=new Conversation();
         int rc=test.transcribe(0,args[0],args[1],0,0,0,args[1].startsWith("live/")&&args[0].contains("small"),()->test.groups.pending==null?0:test.edge);
         if(rc!=0||test.count==0||test.groups.pending!=null)throw new AssertionError(rc);
+        if(args[0].contains("base"))test.metrics.check(args[1].startsWith("live/"));
         System.out.println("PASS "+args[1]+" count="+test.count+" maxLines="+test.lines+" end="+test.end);
     }
 }

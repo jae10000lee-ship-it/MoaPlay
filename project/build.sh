@@ -1,6 +1,10 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"/..
+if [[ ! -s build/owner.p12 || ! -s build/store.pass ]];then
+ echo 'ERROR 기존 서명키 복원 필요' >&2
+ exit 3
+fi
 ABI=${1:-arm64-v8a}
 T=$PWD/tools/android-15
 API=$PWD/tools/android-35/android.jar
@@ -45,16 +49,13 @@ PACK
 (cd "$B/dex" && zip -q "$B/raw.apk" classes*.dex)
 (cd "$B" && zip -qr -3 raw.apk lib assets/NOTICES.txt assets/SDK-LICENSES.txt && zip -q -0 raw.apk assets/ggml-base-q5_1.bin assets/sample.mp4 assets/japanese.mp4)
 "$T/zipalign" -f -P 16 4 "$B/raw.apk" "$B/aligned.apk"
-if [[ ! -e build/owner.p12 ]]; then
- umask 077
- openssl rand -hex 24 > build/store.pass
- keytool -genkeypair -keystore build/owner.p12 -alias moaplay -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=MoaPlay Mobile" -storepass:file build/store.pass -storetype PKCS12
-fi
 "$T/apksigner" sign --ks build/owner.p12 --ks-pass file:build/store.pass --v4-signing-enabled false --out "$B/MoaPlay.apk" "$B/aligned.apk"
 "$T/zipalign" -c -P 16 4 "$B/MoaPlay.apk"
 for so in "$B/lib/$ABI/"*.so;do
  tools/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -lW "$so" | python3 -c 'import sys; a=[int(s.split()[-1],16) for s in sys.stdin if s.strip().startswith("LOAD ")]; assert a and min(a)>=16384,sys.argv[1]; print("16K ELF",sys.argv[1])' "$so"
 done
-"$T/apksigner" verify --verbose "$B/MoaPlay.apk"
+cert=$("$T/apksigner" verify --verbose --print-certs "$B/MoaPlay.apk") || exit 4
+echo "$cert"
+grep -Fxq 'Signer #1 certificate SHA-256 digest: 8746eb4802fbce55834eee940acfb6b2e1d185ab9ed8b352306a7c836bd19c29' <<< "$cert" || { rm -f "$B/MoaPlay.apk"; exit 4; }
 "$T/aapt" dump badging "$B/MoaPlay.apk" | grep -E '^package:|^sdkVersion|^targetSdk|native-code|application-label:|launchable-activity:'
 ls -lh "$B/MoaPlay.apk"

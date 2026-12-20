@@ -88,6 +88,17 @@ struct Job {
         caption=env->GetMethodID(cls,"onText","(JJ[B)V");
         env->DeleteLocalRef(cls);
     }
+    // Called only with modelMutex held. PCM-only sessions never hold this lock.
+    bool load(const char *model){
+        if(!cached || cachedPath!=model){
+            auto opt=whisper_context_default_params();opt.use_gpu=false;opt.flash_attn=false;
+            cached.reset();
+            cachedPath=model;
+            cached.reset(whisper_init_from_file_with_params(model,opt));
+        }
+        ctx=cached.get();
+        return ctx!=nullptr;
+    }
     ~Job(){
 
         av_packet_free(&pkt);av_frame_free(&frame);
@@ -203,6 +214,7 @@ struct Job {
             p.split_on_word=!cjk;
             if(live){
                 p.audio_ctx=max(128,((window+319)/320+31)/32*32);
+                if(language=="ja"&&whisper_model_n_audio_layer(ctx)==6)p.audio_ctx=max(384,p.audio_ctx);
                 if(precise){p.strategy=WHISPER_SAMPLING_BEAM_SEARCH;p.beam_search.beam_size=3;}
                 p.max_len=cjk?0:108;
                 p.max_initial_ts=2.0f;
@@ -347,19 +359,14 @@ struct Job {
         }
         report(start);
         if(canceled)return 1;
-        auto opt=whisper_context_default_params();opt.use_gpu=false;opt.flash_attn=false;
-        unique_lock<mutex> lease(modelMutex);
-        if(canceled)return 1;
         gemini=live&&strcmp(model,"gemini-ja")==0;
         sense=gemini||strcmp(model,"sense-ja")==0;
-        if(sense){cached.reset();cachedPath.clear();}
-        else if(!cached || cachedPath!=model){
-            cached.reset();
-            cachedPath=model;
-            cached.reset(whisper_init_from_file_with_params(model,opt));
+        unique_lock<mutex> lease(modelMutex,defer_lock);
+        if(!sense){
+            lease.lock();
+            if(canceled)return 1;
+            if(!load(model))return 5;
         }
-        ctx=cached.get();
-        if(!sense&&!ctx)return 5;
         pkt=av_packet_alloc();frame=av_frame_alloc();
         if(!pkt||!frame)return 7;
         int status=0;
@@ -386,4 +393,24 @@ extern "C" JNIEXPORT jint JNICALL Java_kr_moa_cine_Engine_analyze(JNIEnv *env,jo
     catch(...) {status=7;}
     env->ReleaseStringUTFChars(path,m);env->ReleaseStringUTFChars(lang,l);
     return canceled?1:status;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_kr_moa_cine_Engine_recognizePcm(JNIEnv *env,jobject target,jfloatArray audio,jstring path,jlong start){
+    int n=env->GetArrayLength(audio);
+    if(n<1||n>64000)return 7;
+    auto model=env->GetStringUTFChars(path,nullptr);
+    if(!model)return 7;
+    int status=7;
+    bool previous=live;live=true;
+    try{
+        unique_lock<mutex> lease(modelMutex);
+        Job job(env,target,-1);
+        job.base=start*16;job.language="ja";
+        job.pcm.resize(n);
+        env->GetFloatArrayRegion(audio,0,n,job.pcm.data());
+        if(!env->ExceptionCheck()&&!canceled&&job.load(model))status=job.recognize(n);
+    }catch(...){status=7;}
+    live=previous;
+    env->ReleaseStringUTFChars(path,model);
+    return status;
 }

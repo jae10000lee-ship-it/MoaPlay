@@ -50,7 +50,46 @@ final class Live {
         if(canceled)return false;
         Engine.interruptLive(false);inside=true;return true;
     }
-    int audio(Context app,Uri uri,int track,Listener listener)throws Exception{
+    // Serialized on Live.queue. Decode only the failed PCM block, never reopen or seek the movie.
+    final class LocalFallback extends Engine implements AutoCloseable {
+        final Context app;
+        final int selected;
+        final Speech speech=new Speech();
+        CaptionTranslator translator;
+        SenseVoice sense;
+        String path,name;
+        ArrayList<Cue> rows;
+        LocalFallback(Context app,int selected){this.app=app;this.selected=selected;}
+        void onProgress(long t,long duration){}
+        void onText(long a,long b,byte[] text){speech.add(rows,"ja",a,b,new String(text,StandardCharsets.UTF_8).trim());}
+        void prepare()throws Exception{
+            if(translator==null)translator=CaptionService.translator(app,"ja","ko",true,msg->phase=msg,()->canceled,true);
+            if(path!=null||sense!=null)return;
+            if((selected==1||selected==2)&&SmallModel.at(selected).ready(app)){
+                name=selected==1?"Small":"Tiny";path=SmallModel.at(selected).file(app).getAbsolutePath();
+            }else if(selected!=0&&SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir()))){
+                try{sense=new SenseVoice(SenseVoice.dir(app.getNoBackupFilesDir()));name="SenseVoice";return;}
+                catch(Exception|LinkageError ignored){}
+            }
+            if(sense==null&&path==null){name="Base";path=CaptionService.model(app).getAbsolutePath();}
+        }
+        ArrayList<Cue> segment(float[] pcm,long a,long b){
+            rows=new ArrayList<>();
+            try{
+                prepare();
+                if(sense!=null)onText(a,b,sense.recognize(pcm));
+                else if(recognizePcm(pcm,path,a)!=0)throw new IllegalStateException();
+                translator.apply(rows,"ja");updateCounts(translator);
+                usage=name;
+            }catch(Exception|LinkageError e){warning="기기 인식 실패 · 다음 구간 계속";rows.clear();}
+            return rows;
+        }
+        public void close(){
+            try{if(sense!=null)sense.close();}catch(Exception ignored){}
+            finally{if(translator!=null)translator.close();}
+        }
+    }
+    int audio(Context app,Uri uri,int track,int selected,Listener listener)throws Exception{
         android.content.SharedPreferences settings=app.getSharedPreferences("moa",Context.MODE_PRIVATE);
         Map<String,String> terms=Collections.emptyMap();
         try{terms=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
@@ -58,24 +97,28 @@ final class Live {
             if(client==null||client.provider!=3){fallbackWarning="Gemini 키 확인 필요";return -1;}
             audioMode=true;
             phase="Gemini 음성 직접 번역";
-            try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri)){
+            try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri);LocalFallback fallback=new LocalFallback(app,selected)){
                 GeminiStream stream=new GeminiStream(client,from,(rows,edge)->{
                     if(canceled)return;
-                    if(!rows.isEmpty())onlineCount=++cloudCount;
-                    usage=client.modelUsed;
+                    if("ok".equals(client.reason())){
+                        if(!rows.isEmpty())onlineCount=++cloudCount;
+                        phase="Gemini 음성 직접 번역";usage=client.modelUsed;
+                        fallbackWarning="";warning=client.modelChanged?"지정 모델 사용 불가 → 자동 선택":"";
+                    }
                     ui.post(()->{if(!canceled)listener.publish(this,rows,edge);});
                     synchronized(this){
                         while(!canceled&&!client.cancel.stopped()&&edge-clock>=4000)
                             try{wait(250);}catch(InterruptedException e){stop();}
                     }
                 });
+                stream.local=(pcm,a,b)->{
+                    phase="기기 처리 중";
+                    fallbackWarning="Gemini "+client.problem()+" → 기기 처리 중"+(client.disabled?"":" (자동 복귀)");
+                    warning=fallbackWarning;
+                    return fallback.segment(pcm,a,b);
+                };
                 if(!enter())return 1;
-                int rc=stream.analyze(fd.getFd(),"gemini-ja","live/ja",track,from,0,false);
-                if(canceled||!stream.fallback)return rc;
-                resume=stream.resume;
-                fallbackWarning=client.cancel.stopped()?"Gemini 음성 전송 중지":
-                    "Gemini "+client.problem()+(client.transportFailures>=2?" · 연속 "+client.transportFailures+"회 실패":"");
-                return -1;
+                return stream.analyze(fd.getFd(),"gemini-ja","live/ja",track,from,0,false);
             }
         }
     }
@@ -89,7 +132,7 @@ final class Live {
             Context app=context.getApplicationContext();
             boolean localOnly=audioMode;
             if(audioMode){
-                try{rc=audio(app,uri,track,listener);}
+                try{rc=audio(app,uri,track,selected,listener);}
                 catch(Exception|LinkageError e){rc=7;warning="Gemini 음성 처리 오류";}
                 if(rc!=-1||canceled){
                     synchronized(this){inside=false;}
@@ -98,9 +141,9 @@ final class Live {
                 }
                 audioMode=false;
             }
-            int model=localOnly?(SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir()))?3:0):selected;
+            int model=localOnly?(selected==3?SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir()))?3:0:selected>0&&SmallModel.at(selected).ready(app)?selected:0):selected;
             if(localOnly){
-                fallbackWarning+=" → "+(model==3?"SenseVoice":"Base")+" 기기 번역";
+                fallbackWarning+=" → "+(model==3?"SenseVoice":model==1?"Small":model==2?"Tiny":"Base")+" 기기 번역";
                 warning=fallbackWarning;phase="기기 번역 전환 중";usage="";
             }
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);

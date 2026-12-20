@@ -16,7 +16,7 @@ final class TranslationLog {
     static synchronized void add(String hash,long a,long b,String engine,String reason,long ms,String query,String output){
         if(file==null)return;
         try{
-            String row="{\"file\":"+q(hash.matches("[0-9a-fA-F]{8}")?hash:"")+",\"a\":"+a+",\"b\":"+b+",\"engine\":"+q(engine)+",\"reason\":"+q(reason)+",\"ms\":"+ms+",\"query\":"+q(query)+",\"output\":"+q(output)+"}\n";
+            String row="{\"usageTotal\":"+CostMeter.json()+",\"file\":"+q(hash.matches("[0-9a-fA-F]{8}")?hash:"")+",\"a\":"+a+",\"b\":"+b+",\"engine\":"+q(engine)+",\"reason\":"+q(reason)+",\"ms\":"+ms+",\"query\":"+q(query)+",\"output\":"+q(output)+"}\n";
             byte[] data=row.getBytes(UTF_8);
             if(data.length>1048576)return;
             if(file.length()+data.length>2097152){

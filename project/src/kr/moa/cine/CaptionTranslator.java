@@ -95,7 +95,7 @@ final class CaptionTranslator implements AutoCloseable {
     final Sentences sentences=new Sentences();
     long latest;
     String llmFailure="";
-    String warning(){return (onlineFailure.isEmpty()?"":" · "+issue()+" → "+(alternative.isEmpty()?"기기 번역":alternative+" 대체"))+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
+    String warning(){return (online instanceof OnlineTranslator&&((OnlineTranslator)online).modelChanged?" · 지정 모델 사용 불가 → 자동 선택":"")+(onlineFailure.isEmpty()?"":" · "+issue()+" → "+(alternative.isEmpty()?"기기 번역":alternative+" 대체"))+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
     String usage(){
         String model=directCount>0&&backupCount>0?"혼합 ONNX + ML Kit":directCount>0?"ONNX":backupCount>0?"ML Kit":"";
         if(llmCount>0)model="LLM "+llmCount+" "+model;
