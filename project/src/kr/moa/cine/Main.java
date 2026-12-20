@@ -150,13 +150,18 @@ public final class Main extends Ui implements Live.Listener {
     @Override protected void onResume(){
         super.onResume();
         resumed=true;
+        if(pendingSmallNext!=null){
+            Runnable next=pendingSmallNext;VideoData expected=pendingSmallVideo;
+            pendingSmallNext=null;pendingSmallVideo=null;
+            if(data==expected)next.run();
+        }
         PackJob.restore(this);
         int src=live==null?prefs.getInt("liveLang",3):liveLang;
         int dst=live==null?prefs.getInt("liveTarget",1):liveTarget;
         if(prefs.getBoolean("direct15",true)&&((dst==1&&(src==3||src==0))||
             (prefs.getInt("target",1)==1&&(lang==0||lang==3)))){
             File dir=JaKoPack.directory(getNoBackupFilesDir());
-            if(JaKoPack.ready(dir))JaKoOnnxTranslator.preload(dir);
+            if(JaKoPack.ready(dir)){if(!"llm".equals(prefs.getString("engine18","onnx")))JaKoOnnxTranslator.preload(dir);}
         }
         if(player!=null&&vlcView!=null&&!player.attached()){
             player.detachViews();
@@ -299,7 +304,7 @@ public final class Main extends Ui implements Live.Listener {
         String audio=fetching.get()?fetchProgress:jpModel()==1?"Small 인식":"Base 인식(정확도 낮음)";
         String mt=!prefs.getBoolean("direct15",true)?"ML Kit":JaKoPack.ready(JaKoPack.directory(getNoBackupFilesDir()))?"ONNX 준비됨":PackJob.state.isEmpty()?"전용 모델 받기":"일한 모델 "+PackJob.state;
         if("llm".equals(prefs.getString("engine18","onnx")))mt=LlamaPack.ready(LlamaPack.directory(getNoBackupFilesDir()))?"LLM · 일괄":"LLM 미설치 · "+mt;
-        if(prefs.getBoolean("online19",false))mt="온라인 · 일괄";
+        if(prefs.getBoolean("online19",false))mt=OnlineKey.openError.isEmpty()?"온라인 · 일괄":"온라인 키 오류 · 다시 입력";
         return audio+"  ·  "+mt;
     }
     void changeDual(){
@@ -315,24 +320,33 @@ public final class Main extends Ui implements Live.Listener {
     void llmSettings(Sheet sh){
         File dir=LlamaPack.directory(getNoBackupFilesDir());
         boolean ready=LlamaPack.ready(dir);
-        sh.desc("전체 생성 · 1분 미리보기용 번역 엔진");
+        sh.desc("Hy-MT2는 전체 자막·미리보기 전용입니다. 실시간은 속도를 위해 ONNX와 ML Kit을 사용합니다.");
         int[] engine={"llm".equals(prefs.getString("engine18","onnx"))?1:0};
-        choices(put(sh.body,row(),MATCH_PARENT,48),new String[]{"빠른 번역(ONNX)","고품질 번역(LLM)"},engine,
+        LinearLayout engineBar=put(sh.body,row(),MATCH_PARENT,48);
+        choices(engineBar,new String[]{"빠른 번역(ONNX)","고품질 번역(LLM)"},engine,
             ()->prefs.edit().putString("engine18",engine[0]==1?"llm":"onnx").apply());
         sh.desc("온라인이 켜져 있으면 먼저 사용합니다. LLM 미설치 또는 실패 시 기존 번역으로 전환합니다. 실시간은 기기 내 빠른 번역을 사용합니다.");
-        sh.option(ready?"Hy-MT2 설치됨":"고품질 번역(LLM) 받기 · 약 1.1GB",ready,()->{
-            if(ready)return;
-            confirm("Hy-MT2 다운로드","약 1.1GB를 받습니다. 데이터 요금이 발생할 수 있어 Wi-Fi를 권장합니다. 설치 후 고품질 번역을 선택하세요. 처리 시간과 메모리 사용량이 늘어납니다.","받기",()->{
+        TextView getLlm=put(sh.body,btn(ready?"Hy-MT2 설치됨":"고품질 번역(LLM) 받기 · 약 1.1GB",14,MINT,SURF,12,()->{}),MATCH_PARENT,49);
+        getLlm.setEnabled(!ready);
+        getLlm.setOnClickListener(v->{
+            if(ready||fetching.get())return;
+            confirm("Hy-MT2 다운로드","약 1.1GB를 받습니다. 데이터 요금이 발생할 수 있어 Wi-Fi를 권장합니다. 설치 후 고품질 번역으로 자동 전환됩니다. 처리 시간과 메모리 사용량이 늘어납니다.","받기",()->{
                 if(!fetching.compareAndSet(false,true)){toast("다른 다운로드가 진행 중입니다.");return;}
-                fetchProgress="Hy-MT2 연결 중";stopSmall=false;
+                getLlm.setEnabled(false);fetchProgress="Hy-MT2 연결 중";stopSmall=false;
                 io.execute(()->{
-                    try{LlamaPack.get(dir,m->fetchProgress=m,()->stopSmall);h.post(()->toast("Hy-MT2 설치 완료"));}
-                    catch(Exception e){h.post(()->toast(stopSmall?"중지했습니다. 다음에 이어받습니다.":"저장 공간과 연결을 확인하세요."));}
+                    try{LlamaPack.get(dir,m->fetchProgress=m,()->stopSmall);prefs.edit().putString("engine18","llm").apply();h.post(()->{getLlm.setText("Hy-MT2 설치됨");engine[0]=1;paintChoices(engineBar,1);toast("Hy-MT2 설치 완료 · 고품질 번역으로 전환됨");});}
+                    catch(Exception e){h.post(()->{getLlm.setEnabled(true);toast(stopSmall?"중지했습니다. 다음에 이어받습니다.":"저장 공간과 연결을 확인하세요.");});}
                     finally{fetching.set(false);}
                 });
-                jaSettings();
+
             });
         });
+        engineBar.post(new Runnable(){public void run(){
+            if(!sh.dia.isShowing())return;
+            int selected="llm".equals(prefs.getString("engine18","onnx"))?1:0;
+            if(engine[0]!=selected){engine[0]=selected;paintChoices(engineBar,selected);}
+            engineBar.postDelayed(this,500);
+        }});
         sh.desc("자막 말투 · Hy-MT2, GPT, Gemini에 적용");
         int[] style={prefs.getInt("talk18",0)};
         choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자동","해요체","반말"},style,()->prefs.edit().putInt("talk18",style[0]).apply());
@@ -356,16 +370,21 @@ public final class Main extends Ui implements Live.Listener {
         }).show();
     }
     void onlineSettings(Sheet sh){
+        if(!OnlineKey.openError.isEmpty())sh.desc("온라인 키 오류 · 다시 입력하세요. 온라인을 껐다가 다시 켜세요.");
         CheckBox online=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);
         online.setText("온라인 고품질 번역 사용 — 자막 문장이 서버로 전송됩니다");
         online.setTextColor(FG);online.setChecked(prefs.getBoolean("online19",false));
         online.setOnClickListener(v->{
-            if(!online.isChecked()){prefs.edit().putBoolean("online19",false).remove("onlineSecret").remove("onlineIV").remove("project19").apply();toast("온라인 번역을 끄고 키를 삭제했습니다.");return;}
+            if(!online.isChecked()){OnlineKey.clear(prefs);toast("온라인 번역을 끄고 키를 삭제했습니다.");return;}
             online.setChecked(false);
             confirm("온라인 번역에 동의하시나요?","일본어 전체 생성과 미리보기에서 선택한 서비스에 현재 자막과 이전 두 문장의 원문·번역을 보낼 수 있습니다. GPT와 Gemini에는 해당 문장과 일치하는 사전 용어와 말투도 반영합니다. 음성·영상·파일명·URI는 보내지 않습니다. 서비스 이용료가 발생할 수 있습니다. 인증 정보는 기기에 암호화해 저장합니다.","동의하고 선택",()->{sh.dia.dismiss();onlineSetup();});
         });
+        CheckBox diag=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);
+        diag.setText("번역 진단 기록 남기기 · 실시간 포함");diag.setTextColor(FG);
+        diag.setChecked(prefs.getBoolean("diag19",false));
+        diag.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("diag19",on).apply());
         TranslationLog.init(getFilesDir());
-        sh.desc("진단 기록에는 원문과 번역이 포함됩니다. 기기 내부에 최대 2MB까지 보관합니다.");
+        sh.desc("기본은 꺼짐입니다. 켜면 실시간·전체·미리보기의 원문과 번역을 기록합니다. 끄더라도 기존 기록은 별도로 지워 주세요. 기기 내부에 최대 2MB까지 보관합니다.");
         sh.option("번역 진단 로그 내보내기 (텍스트 공유)",false,()->{
             String data=TranslationLog.dump(200000);
             if(data.isEmpty()){toast("기록이 없습니다.");return;}
@@ -419,11 +438,16 @@ public final class Main extends Ui implements Live.Listener {
         sh.desc("사전과 회화 보정은 다음 자막 작업부터 적용됩니다. 다른 언어는 일반 영상 열기에서 선택하세요.");
         sh.show();
     }
+    Runnable pendingSmallNext;
+    VideoData pendingSmallVideo;
     boolean askSmall(Runnable next){
         if(SmallModel.SMALL.ready(this)||prefs.getBoolean("smallAsk18",false))return false;
         prefs.edit().putBoolean("smallAsk18",true).apply();
         VideoData expected=data;
-        Runnable resume=()->{if(data==expected&&resumed&&!isDestroyed())next.run();};
+        Runnable resume=()->{
+            if(data!=expected||isDestroyed())return;
+            if(resumed)next.run();else{pendingSmallNext=next;pendingSmallVideo=expected;}
+        };
         new AlertDialog.Builder(this).setTitle("일본어 인식 정확도를 올릴까요?")
             .setMessage("내장 Base는 빠르지만 일본어 정확도가 낮습니다. Small(약 190MB)을 권장합니다. 데이터 요금이 발생할 수 있어 Wi-Fi를 권장합니다.")
             .setPositiveButton("Small 받기(권장)",(d,i)->downloadModel(SmallModel.SMALL,resume))
@@ -433,6 +457,7 @@ public final class Main extends Ui implements Live.Listener {
     void downloadSmall(){downloadModel(SmallModel.SMALL,null);}
     void downloadModel(SmallModel which,Runnable after){
         if(!fetching.compareAndSet(false,true))return;
+        if(PackJob.metered(this)){fetching.set(false);toast(SmallModel.WIFI);return;}
         stopSmall=false;fetchProgress=which.name+" 연결 중";
         io.execute(()->{
             try{
@@ -441,7 +466,7 @@ public final class Main extends Ui implements Live.Listener {
                 h.post(()->{if(!isDestroyed())toast(which.name+" 설치 완료");if(after!=null)after.run();});
             }catch(Exception e){
                 boolean stopped=stopSmall;
-                h.post(()->{if(!isDestroyed())toast(stopped?"중지했습니다. 다음에 이어받을 수 있습니다.":"연결과 저장 공간을 확인한 후 다시 시도하세요.");});
+                h.post(()->{if(!isDestroyed())toast("metered".equals(e.getMessage())?SmallModel.WIFI:stopped?"중지했습니다. 다음에 이어받을 수 있습니다.":"연결과 저장 공간을 확인한 후 다시 시도하세요.");});
             }finally{fetching.set(false);}
         });
     }
@@ -475,11 +500,11 @@ public final class Main extends Ui implements Live.Listener {
         sh.show();
     }
     void help(){
-        Sheet s=new Sheet("모아플레이  1.9");
+        Sheet s=new Sheet("모아플레이  1.9.1");
         s.desc("실시간 번역은 영상을 선택하면 바로 일본어 대사를 번역합니다. 자막 만들기는 전체 영상이나 1분 미리보기를 선택할 수 있습니다. 내 표현 사전과 회화 보정은 일한 번역 설정에서 관리하세요.");
         s.option("한국어 자막 체험  ·  9초",false,()->select(CaptionService.SAMPLE));
         s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 영상 우선은 자막을 기다리지 않고 재생합니다. 끄거나 분석 범위 밖으로 이동하면 임시 결과가 사라지므로 필요하면 먼저 저장하세요.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n온라인 번역을 직접 켠 경우에 한해 자막 문장만 전송합니다. 실시간은 기기에서 번역합니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
-        s.desc(JaKoOnnxTranslator.diagnostics());
+        s.desc(JaKoOnnxTranslator.diagnostics()+"\n"+LlamaTranslator.diagnostics());
         if(!prefs.getBoolean("direct15",true))s.option("ONNX 메모리 캐시 비우기",false,this::clearOnnx);
         s.option("번역 SDK 라이선스",false,()->{
             try(InputStream in=getAssets().open("SDK-LICENSES.txt");ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -1082,6 +1107,10 @@ public final class Main extends Ui implements Live.Listener {
         s.show();
     }
     void selectLang(int v){lang=v;prefs.edit().putInt("lang",lang).apply();}
+    int batchModel(){
+        int saved=prefs.getInt("jpModel19",-1);
+        return saved>=0&&saved<=3?saved:jpModel();
+    }
     void generate(){generate(false);}
     void generate(boolean japan){
         if(live!=null){confirm("전체 자막 생성","실시간 임시 자막을 닫고 백그라운드 생성 설정을 엽니다. 필요한 자막은 먼저 저장하세요.","설정 열기",()->{if(live!=null)toggleLive();generate(japan);});return;}
@@ -1110,7 +1139,7 @@ public final class Main extends Ui implements Live.Listener {
             }
             sh.desc("이어 만들기는 중단 당시의 언어를 유지합니다. 아래에서 새로 시작하면 임시본을 교체합니다.");
         }
-        int[] src={japan?3:lang},dst={japan?1:prefs.getInt("target",1)},model={japan?jpModel():prefs.getInt("model",0)};
+        int[] src={japan?3:lang},dst={japan?1:prefs.getInt("target",1)},model={japan?batchModel():prefs.getInt("model",0)};
         File oldDraft=CaptionService.partial(this,data.uri);
         boolean oldPreview=CaptionService.checkpoints(this,data.uri).getLong("end",0)>0;
         if(oldPreview&&oldDraft.isFile())sh.desc("이전 버전의 미리보기 임시본은 전체 자막으로 이어 만들 수 없습니다. 전체 생성을 새로 시작하세요.");
@@ -1126,7 +1155,7 @@ public final class Main extends Ui implements Live.Listener {
         if(japan){
             put(sh.body,one("음성 인식",14,SUB,true),MATCH_PARENT,32);
             choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"Base","Small","Tiny","Kotoba"},model,()->{});
-            sh.desc("Kotoba는 일본어 전용입니다. 미설치 모델 선택 시 자동 다운로드됩니다. Kotoba 538MB · Tiny 32MB · Wi-Fi 권장");
+            sh.desc("Kotoba는 일본어 전용입니다. 미설치 모델은 확인 후 Wi-Fi에서 받습니다. Kotoba 538MB · Tiny 32MB · Wi-Fi 권장");
             gap(sh.body,5);
             boolean on=prefs.getBoolean("direct15",true);
             boolean installed=JaKoPack.ready(JaKoPack.directory(getNoBackupFilesDir()));
@@ -1163,7 +1192,7 @@ public final class Main extends Ui implements Live.Listener {
             if(data!=forVideo){toast("선택한 영상이 바뀌었습니다. 자막 생성을 다시 열어 주세요.");return;}
             Work active=CaptionService.current;if(active!=null&&!active.done)return;
             long start=mode[0]==0?0:t,end=mode[0]==2?t+60000:0;
-            if(japan)prefs.edit().putInt("jpRetry18",quality[0]).apply();
+            if(japan)prefs.edit().putInt("jpModel19",model[0]).putInt("jpRetry18",quality[0]).apply();
             if(!japan){
                 selectLang(src[0]);
                 prefs.edit().putInt("target",dst[0]).putInt("model",model[0]).putInt("retry13",quality[0]).apply();
@@ -1187,6 +1216,18 @@ public final class Main extends Ui implements Live.Listener {
         sh.show();
     }
     void requestJob(Intent job){
+        int i=job.getIntExtra("model",0);
+        if(i==0||SmallModel.at(i).ready(this)){authorizedJob(job);return;}
+        boolean metered=PackJob.metered(this);
+        String size=i==3?"Kotoba 538MB":i==1?"Small 190MB":"Tiny 32MB";
+        AlertDialog.Builder ask=new AlertDialog.Builder(this).setTitle("음성 인식 모델 설치")
+            .setMessage(size+"를 받습니다. 데이터 요금이 발생할 수 있으니 Wi-Fi를 권장합니다."+(metered?"\n"+SmallModel.WIFI:""))
+            .setNegativeButton("취소",null)
+            .setNeutralButton("Base로", (d,n)->authorizedJob(job.putExtra("model",0)));
+        if(!metered)ask.setPositiveButton("받기",(d,n)->authorizedJob(job));
+        ask.show();
+    }
+    void authorizedJob(Intent job){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0){
             permissionJob=job;
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},83);
@@ -1322,7 +1363,7 @@ public final class Main extends Ui implements Live.Listener {
     }
     void modelControls(Sheet sh,int[] src,int[] dst,int[] model,boolean packOnly){
         String[] heads={"원어 음성","자막 언어","인식 모델"};
-        String[][] labels={LANG,OUTPUT,{"기본 · Base",SmallModel.SMALL.ready(this)?"고정확도 · Small":"Small (190MB)",SmallModel.TINY.ready(this)?"속도 우선 · Tiny":"속도 우선 · Tiny (32MB)","일본어 특화 · Kotoba(538MB)"}};
+        String[][] labels={LANG,OUTPUT,{"기본 · Base",SmallModel.SMALL.ready(this)?"고정확도 · Small":"Small (190MB)",SmallModel.TINY.ready(this)?"속도 우선 · Tiny":"속도 우선 · Tiny (32MB)",SmallModel.KOTOBA.ready(this)?"일본어 특화 · Kotoba":"일본어 특화 · Kotoba(538MB)"}};
         int[][] vals={src,dst,model};
         TextView[] fields=new TextView[3];
         LinearLayout translation=col();
@@ -1349,7 +1390,7 @@ public final class Main extends Ui implements Live.Listener {
         direct.setOnCheckedChangeListener((v,on)->{
             prefs.edit().putBoolean("direct15",on).apply();
             if(!on)PackJob.pause(this);
-            else if(JaKoPack.ready(dir))JaKoOnnxTranslator.preload(dir);
+            else if(JaKoPack.ready(dir)){if(!"llm".equals(prefs.getString("engine18","onnx")))JaKoOnnxTranslator.preload(dir);}
             else prefs.edit().putBoolean("packPaused",false).apply();
             state.run();
         });
@@ -1368,14 +1409,14 @@ public final class Main extends Ui implements Live.Listener {
             if(!sh.dia.isShowing())return;
             state.run();pack.postDelayed(this,500);
         }});
-        if(packOnly){put(sh.body,translation,MATCH_PARENT,WRAP_CONTENT);state.run();sh.desc(JaKoOnnxTranslator.diagnostics());return;}
+        if(packOnly){put(sh.body,translation,MATCH_PARENT,WRAP_CONTENT);state.run();sh.desc(JaKoOnnxTranslator.diagnostics()+"\n"+LlamaTranslator.diagnostics());return;}
         TextView recommend=btn("",14,MINT,CARD,12,()->{});
         Runnable paint=()->{
             boolean pair="ja".equals(CODES[src[0]])&&"ko".equals(CODES[dst[0]]);
             translation.setVisibility(pair||src[0]==0&&dst[0]==1?View.VISIBLE:View.GONE);
             state.run();
             if(translation.getVisibility()==View.VISIBLE&&direct.isChecked()&&JaKoPack.ready(dir))
-                JaKoOnnxTranslator.preload(dir);
+                {if(!"llm".equals(prefs.getString("engine18","onnx")))JaKoOnnxTranslator.preload(dir);}
             recommend.setVisibility(pair?View.VISIBLE:View.GONE);
             recommend.setText(model[0]==1?"일본어 → 한국어  ·  Small 선택됨":"일본어 → 한국어  ·  권장 모델 Small 선택");
             recommend.setEnabled(model[0]!=1);
@@ -1439,7 +1480,7 @@ public final class Main extends Ui implements Live.Listener {
     }
     public void complete(Live job,int rc){
         if(job!=live)return;
-        if(rc!=0){job.done=true;job.failed=true;releaseWait();liveUI();refreshRows();toast(rc==9?"번역 실패 · 원어 지정과 언어팩 연결을 확인하세요.":rc==10?"모델 다운로드 실패 · 공간과 연결을 확인하거나 Base를 선택하세요.":rc==3?"음성 트랙을 찾을 수 없습니다.":"이 구간의 음성을 인식할 수 없습니다.");return;}
+        if(rc!=0){job.done=true;job.failed=true;releaseWait();liveUI();refreshRows();toast(rc==9?"번역 실패 · 원어 지정과 언어팩 연결을 확인하세요.":rc==10?(PackJob.metered(this)?SmallModel.WIFI:"모델 다운로드 실패 · 공간과 연결을 확인하거나 Base를 선택하세요."):rc==3?"음성 트랙을 찾을 수 없습니다.":"이 구간의 음성을 인식할 수 없습니다.");return;}
         job.done=true;releaseWait();liveUI();refreshRows();
     }
 }

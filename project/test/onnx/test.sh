@@ -15,6 +15,10 @@ pack=${1:-build/onnx-qa/pack}
 if [[ ! -f "$pack/ready" ]];then run_java Install "$pack";fi
 shift || true
 run_java Faults "$pack"
+if [[ -n "${HY_DIR:-}" ]];then
+    bash project/llama.sh host
+    run_java HyTest "$HY_DIR"
+fi
 for f in project/assets/japanese.mp4 "$@";do
  for mode in live preview full;do
     echo "CASE $f $mode"

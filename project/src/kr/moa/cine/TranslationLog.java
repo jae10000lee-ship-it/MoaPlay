@@ -30,7 +30,10 @@ final class TranslationLog {
         }catch(Exception ignored){}
     }
     static synchronized String dump(int max){
-        try{String s=new String(Files.readAllBytes(file.toPath()),UTF_8);return s.length()<=max?s:s.substring(s.indexOf('\n',s.length()-max-1)+1);}
+        try{String s=new String(Files.readAllBytes(file.toPath()),UTF_8);if(max<=0)return "";
+            if(s.length()<=max)return s;
+            int end=s.indexOf('\n',s.length()-max-1);
+            return s.substring(end<0?s.length()-max:end+1);}
         catch(Exception e){return "";}
     }
     static synchronized void clear(){if(file!=null){file.delete();new File(file+".tmp").delete();}}

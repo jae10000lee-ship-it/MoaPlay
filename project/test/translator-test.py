@@ -58,15 +58,30 @@ with tempfile.TemporaryDirectory() as temp:
  truth("지금".equals(net.translate("ja","今","前")));
  net.transport=(url,auth,body)->{throw new java.net.SocketTimeoutException();};
  try(CaptionTranslator routed=new CaptionTranslator("ko",m->{},()->false,new Primary(),new Primary())){
-    routed.online=net;routed.llm=new Primary();
+    routed.record=()->true;routed.online=net;routed.llm=new Primary();
     truth(use(routed,"ja","最初の発話").equals("직접 번역")&&routed.llmCount==1&&routed.onlineCount==0);
     truth(use(routed,"ja","次の発話").equals("직접 번역")&&routed.context().contains("最初の発話"));
     use(routed,"ja","三番目の発話");truth(!routed.context().contains("最初の発話")&&routed.context().length()<=400);
     truth(TranslationLog.dump(200000).contains("online:timeout > llm:ok"));
  }
+ DecodePolicy dp=new DecodePolicy();
+ truth(dp.pick(java.nio.FloatBuffer.wrap(new float[]{0,10,3}),3,20)==1);
+ int[] calls={0};
+ OnlineTranslator auth=new OnlineTranslator(1,"private","",0,java.util.Collections.emptyMap(),()->false);
+ auth.transport=(url,secret,body)->{calls[0]++;throw new OnlineTranslator.HttpStatus(401);};
+ try(CaptionTranslator route=new CaptionTranslator("ko",m->{},()->false,new Primary(),new Primary())){
+   route.record=()->true;route.online=auth;use(route,"ja","明日の予定");truth(auth.reason().equals("http_401"));
+   use(route,"ja","今の時間");truth(calls[0]==1&&route.directCount==2);
+   String log=TranslationLog.dump(200000);
+   truth(log.contains("online:http_401")&&log.indexOf("http_401")==log.lastIndexOf("http_401")&&!log.contains("private"));
+ }
+ System.out.println("PASS short EOS, HTTP 401 once, local recovery and secret exclusion");
  Primary p=new Primary();boolean[] stop={false};
  MlKitTranslator fallback=new MlKitTranslator("ko",m->{},()->stop[0],false);
  try(CaptionTranslator direct=new CaptionTranslator("ko",m->{},()->stop[0],p,fallback)){
+  String old=TranslationLog.dump(200000);
+  truth(use(direct,"ja","えーと、").equals("えーと、")&&p.calls==0&&old.equals(TranslationLog.dump(200000)));
+  direct.originals=0;direct.record=()->true;
   truth(use(direct,"ja","first").equals("직접 번역")&&fallback.source==null);
   for(String word:"missing error late load blank".split(" "))truth(use(direct,"ja",word).equals("ja."+word));
   truth(use(direct,"ja","timeout").equals("timeout")&&use(direct,"ja","empty").equals("empty")&&direct.originals==2);
@@ -115,5 +130,5 @@ with tempfile.TemporaryDirectory() as temp:
  tr.close();System.out.println("PASS mock language switches, unsupported codes, model timeout, empty result, single cue timeout and recovery");
  }}''')
  src=pathlib.Path('project/src/kr/moa/cine')
- subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp','build/onnx-qa/json.jar','-d',d,*d.glob('*.java'),*[src/(n+'.java') for n in ['Subs','Japanese','JaKoPhrases','Speech','Sentences','CaptionTranslator','TextTranslator','MlKitTranslator','JaKoPack','TranslationLog','OnlineTranslator','Prompts']]],check=True)
+ subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp','build/onnx-qa/json.jar','-d',d,*d.glob('*.java'),*[src/(n+'.java') for n in ['Subs','Japanese','JaKoPhrases','Speech','Sentences','CaptionTranslator','TextTranslator','MlKitTranslator','JaKoPack','TranslationLog','OnlineTranslator','Prompts','DecodePolicy']]],check=True)
  subprocess.run(['java','-cp',str(d)+':build/onnx-qa/json.jar','kr.moa.cine.TranslatorCheck'],check=True)

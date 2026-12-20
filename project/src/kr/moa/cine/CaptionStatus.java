@@ -2,6 +2,11 @@ package kr.moa.cine;
 
 // Kept independent of Android so background transitions can be regression tested.
 final class CaptionStatus {
+    // -1 pauses, zero restores the connectivity constraint, otherwise respect system backoff.
+    static long retryDelay(boolean paused,boolean network,int stops){
+        if(paused||stops>=3)return -1;
+        return network?0:stops>1?120000L:60000L;
+    }
     static boolean trim(int level){
         // RUNNING_LOW..RUNNING_CRITICAL, COMPLETE or worse. UI_HIDDEN is 20.
         return level>=10&&level<=15||level>=80;

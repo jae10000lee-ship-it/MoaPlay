@@ -24,6 +24,7 @@ final class CaptionTranslator implements AutoCloseable {
     }
     TextTranslator online,llm;
     int onlineCount,llmCount;
+    java.util.function.BooleanSupplier record=()->false;
     String fileHash="";
     final Deque<String> history=new ArrayDeque<>();
     String context(){
@@ -43,10 +44,13 @@ final class CaptionTranslator implements AutoCloseable {
     }
     final Sentences sentences=new Sentences();
     long latest;
+    String llmFailure="";
+    String warning(){return llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지");}
     String usage(){
         String model=directCount>0&&backupCount>0?"혼합 ONNX + ML Kit":directCount>0?"ONNX":backupCount>0?"ML Kit":"";
         if(llmCount>0)model="LLM "+llmCount+" "+model;
         if(onlineCount>0)model="온라인 "+onlineCount+" "+model;
+        model=model.trim();
         if(phraseCount>0)return model.isEmpty()?"회화 사전":model+" + 사전";
         return model.isEmpty()?engine:model;
     }
@@ -70,7 +74,8 @@ final class CaptionTranslator implements AutoCloseable {
             String input=pair?Japanese.translationInput(g.text):g.text;
             String text=pair?JaKoPhrases.lookup(g.text,personal,false):null;
             String used="original";
-            if(pair&&text==null&&(text=attempt(online,"online",input,g,trace))!=null){onlineCount++;used="online";engine="온라인";}
+            if(input.isEmpty()){text=null;trace.append("filler");engine="원문 유지";}
+            else if(pair&&text==null&&(text=attempt(online,"online",input,g,trace))!=null){onlineCount++;used="online";engine="온라인";}
             else if(pair&&text==null&&(text=attempt(llm,"llm",input,g,trace))!=null){llmCount++;used="llm";engine="LLM";}
             else{
                 if(pair&&text==null)text=JaKoPhrases.lookup(g.text,personal,assist);
@@ -84,9 +89,10 @@ final class CaptionTranslator implements AutoCloseable {
                 }
             }
             if(!cancel.stopped()){
-                TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,g.text,text==null?g.text:text);
+                if(record.getAsBoolean())TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,g.text,text==null?g.text:text);
                 if(pair&&text!=null){if(history.size()==2)history.removeFirst();history.addLast(g.text+"\n"+text);}
             }
+            if(llm!=null&&llm.reason().startsWith("load_"))llmFailure=llm.reason();
             setupMs=(llm==null?0:llm.setupMillis())+backup.setupMillis()+(primary==null?0:primary.setupMillis());
             if(cancel.stopped())break;
             if(text==null)originals+=g.parts.size();

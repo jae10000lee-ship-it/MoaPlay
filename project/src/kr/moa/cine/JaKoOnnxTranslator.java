@@ -25,13 +25,21 @@ final class JaKoOnnxTranslator implements TextTranslator {
     static volatile long verifyMs=-1,loadMs=-1,inferMs=-1;
     static String ms(long t){return t<0?"미측정":t+" ms";}
     volatile String lastReason="not_ready";
+    static volatile int lowConfidence,kana,lengthRatio,unchanged,empty,tooLong;
     static volatile int timeouts,loadTimeouts,noEos,repeated,special,exceptions;
     public String reason(){return lastReason;}
     private static synchronized void count(String s){
-        switch(s){case "timeout":timeouts++;break;case "load_timeout":loadTimeouts++;break;case "no_eos":noEos++;break;case "repeated":repeated++;break;case "special_token":special++;break;default:if(s.startsWith("exception:"))exceptions++;}
+        switch(s){
+            case "low_confidence":lowConfidence++;break;
+            case "kana":kana++;break;
+            case "length_ratio":lengthRatio++;break;
+            case "unchanged":unchanged++;break;
+            case "empty":empty++;break;
+            case "too_long":tooLong++;break;
+            case "timeout":timeouts++;break;case "load_timeout":loadTimeouts++;break;case "no_eos":noEos++;break;case "repeated":repeated++;break;case "special_token":special++;break;default:if(s.startsWith("exception:"))exceptions++;}
     }
     static String diagnostics(){
-        return "ONNX 최근 측정값\n검증 "+ms(verifyMs)+" · 로드 "+ms(loadMs)+" ("+loads+"회)\n문장 추론 "+ms(inferMs)+" · 큐 대기 제외\n이전 번역 재사용 "+hits+"회\n폴백 사유 · 타임아웃 "+timeouts+" · EOS없음 "+noEos+" · 반복 "+repeated+" · 특수토큰 "+special+" · 로드대기 "+loadTimeouts+" · 예외 "+exceptions;
+        return "ONNX 최근 측정값\n검증 "+ms(verifyMs)+" · 로드 "+ms(loadMs)+" ("+loads+"회)\n문장 추론 "+ms(inferMs)+" · 큐 대기 제외\n이전 번역 재사용 "+hits+"회\n폴백 사유 · 타임아웃 "+timeouts+" · EOS없음 "+noEos+" · 반복 "+repeated+" · 특수토큰 "+special+" · 로드대기 "+loadTimeouts+" · 예외 "+exceptions+"\n게이트 · 저신뢰 "+lowConfidence+" · 가나 "+kana+" · 길이비 "+lengthRatio+" · 원문동일 "+unchanged+" · 빈출력 "+empty+" · 길이초과 "+tooLong;
     }
     long inferenceLimit,loadLimit;
     Runnable download;

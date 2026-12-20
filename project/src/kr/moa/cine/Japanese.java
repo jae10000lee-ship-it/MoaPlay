@@ -22,8 +22,9 @@ final class Japanese {
     static String clean(String raw){
         String s=raw.trim();
         for(int i=0;i<2;i++){
-            String v=s.replaceFirst("^(?:えーと|えっと|えー|あのー|そのー|うーん|んー|まー|なんか|まあ|(?:あの|その)(?=[、,。 .]))[、,。.\\s]*","");
-            if(v.isEmpty()||v.matches("[！？」]+"))break;
+            String v=s.replaceFirst("^(?:えーと|えっと|えー|あのー|そのー|うーん|んー|まー|なんか|まあ|あの|その)(?=[、,。 .　]|$)[、,。.\\s]*","");
+            if(v.isEmpty())return "";
+            if(v.matches("[！？」]+")||v.matches("[ねなさ][。！？]?"))break;
             s=v;
         }
         s=s.replaceFirst("^(.{1,3})[、,]\\1","$1").replaceFirst("^([私僕俺]|[ぁ-ん]{2,3})\\1(?=[はがをに])","$1");

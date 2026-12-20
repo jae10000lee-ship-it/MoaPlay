@@ -7,6 +7,11 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class OnlineTranslator implements TextTranslator {
     interface Transport {String post(String url,String auth,String body)throws Exception;}
+    static class HttpStatus extends IOException {
+        final int code;
+        HttpStatus(int code){super("HTTP "+code);this.code=code;}
+    }
+    boolean disabled;
     static String post(String url,String auth,String body)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         try{
@@ -14,7 +19,7 @@ final class OnlineTranslator implements TextTranslator {
             c.setRequestMethod("POST");c.setRequestProperty("Authorization",auth);
             c.setRequestProperty("Content-Type","application/json");c.setDoOutput(true);
             try(OutputStream out=c.getOutputStream()){out.write(body.getBytes(UTF_8));}
-            if(c.getResponseCode()!=200)throw new IOException();
+            int code=c.getResponseCode();if(code!=200)throw new HttpStatus(code);
             try(InputStream in=c.getInputStream();ByteArrayOutputStream result=new ByteArrayOutputStream()){
                 byte[] buf=new byte[4096];int n;
                 while((n=in.read(buf))>=0){if(result.size()+n>131072)throw new IOException();result.write(buf,0,n);}
@@ -36,7 +41,7 @@ final class OnlineTranslator implements TextTranslator {
     public String translate(String l,String t){return translate(l,t,"");}
     public String translate(String l,String t,String ctx){
         if(cancel.stopped()){last="canceled";return null;}
-        if(!"ja".equals(l)||System.nanoTime()<retry){last="unavailable";return null;}
+        if(disabled||!"ja".equals(l)||System.nanoTime()<retry){last="unavailable";return null;}
         try{
             JSONObject body=new JSONObject();
             String url,auth="Bearer "+key;
@@ -59,7 +64,14 @@ final class OnlineTranslator implements TextTranslator {
             String v=provider<2?r.getJSONArray("translations").getJSONObject(0).getString(provider==0?"translatedText":"text"):
                 r.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
             last=v.trim().isEmpty()?"empty":"ok";return v;
-        }catch(Exception e){last=e instanceof SocketTimeoutException?"timeout":"unavailable";retry=System.nanoTime()+30000000000L;return null;}
+        }catch(Exception e){
+            if(e instanceof HttpStatus){
+                int code=((HttpStatus)e).code;last="http_"+code;
+                disabled=code==401||code==403;
+            }else last=e instanceof SocketTimeoutException?"timeout":e instanceof JSONException?"parse":"exception:"+e.getClass().getSimpleName();
+            if(!disabled)retry=System.nanoTime()+30000000000L;
+            return null;
+        }
     }
     public void close(){}
 }

@@ -1,11 +1,28 @@
 #include "llama.h"
 #include <jni.h>
 #include <memory>
+#include <vector>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+static jlong failed(const char *stage,jlong code){
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_ERROR,"MoaPlay","Hy-MT2 %s",stage);
+#endif
+    return code;
+}
 #include <mutex>
 #include <string>
 #include <chrono>
 #include <algorithm>
 
+enum class Action { end, skip, append };
+static constexpr Action action(bool eog,bool control){
+    return eog?Action::end:control?Action::skip:Action::append;
+}
+static constexpr bool lastStep(int step){return step==255;}
+static_assert(action(false,true)==Action::skip && action(true,true)==Action::end);
+static_assert(action(false,false)==Action::append && lastStep(255) && !lastStep(254));
 using Clock=std::chrono::steady_clock;
 struct Session {
     llama_model *model=nullptr;
@@ -26,14 +43,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_kr_moa_cine_LlamaTranslator_load(JNIEnv*
         std::unique_ptr<Session> p(new Session());
         auto mp=llama_model_default_params();mp.n_gpu_layers=0;
         p->model=llama_model_load_from_file(bytes(e,file).c_str(),mp);
-        if(!p->model)return 0;
+        if(!p->model)return failed("load_model",-1);
         auto cp=llama_context_default_params();
         cp.n_ctx=1024;cp.n_batch=cp.n_ubatch=64;cp.n_threads=cp.n_threads_batch=4;
         p->ctx=llama_init_from_model(p->model,cp);
-        if(!p->ctx)return 0;
+        if(!p->ctx)return failed("load_ctx",-2);
         llama_set_abort_callback(p->ctx,expired,p.get());
         return reinterpret_cast<jlong>(p.release());
-    }catch(...){return 0;}
+    }catch(const std::bad_alloc&){return failed("load_oom",-3);}catch(...){return failed("load_model",-1);}
 }
 extern "C" JNIEXPORT void JNICALL Java_kr_moa_cine_LlamaTranslator_drop(JNIEnv*,jclass,jlong h){
     delete reinterpret_cast<Session*>(h);
@@ -49,11 +66,16 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_kr_moa_cine_LlamaTranslator_generat
         auto canceled=[&](){return expired(p)||e->CallBooleanMethod(obj,stop)||e->ExceptionCheck();};
         llama_memory_clear(llama_get_memory(ctx),true);
         auto text=bytes(e,prompt);
-        llama_token tokens[768];
-        int n=llama_tokenize(vocab,text.c_str(),text.size(),tokens,768,false,true);
+        std::vector<llama_token> tokens(768);
+        int n=llama_tokenize(vocab,text.c_str(),text.size(),tokens.data(),tokens.size(),false,true);
+        // Ask Java to shorten background only. Never discard the source or role markers.
+        if(n<0){
+            // A single zero byte denotes overlength, distinct from immediate EOS.
+            return e->NewByteArray(1);
+        }
         if(n<=0)return nullptr;
         for(int i=0;i<n;i+=64){
-            if(canceled()||llama_decode(ctx,llama_batch_get_one(tokens+i,std::min(n-i,64))))return nullptr;
+            if(canceled()||llama_decode(ctx,llama_batch_get_one(tokens.data()+i,std::min(n-i,64))))return nullptr;
         }
         std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(
             llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
@@ -67,14 +89,22 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_kr_moa_cine_LlamaTranslator_generat
         for(int step=0;step<256;step++){
             if(canceled())return nullptr;
             llama_token t=llama_sampler_sample(chain,ctx,-1);
-            if(llama_vocab_is_eog(vocab,t)||llama_vocab_is_control(vocab,t))break;
+            const auto next=action(llama_vocab_is_eog(vocab,t),llama_vocab_is_control(vocab,t));
+            if(next==Action::end)break;
+            if(next==Action::skip){
+                // Consume the id so sampling advances even though it emits no text.
+                if(lastStep(step))break;
+                if(llama_decode(ctx,llama_batch_get_one(&t,1)))return nullptr;
+                continue;
+            }
             char buf[1024];
             int len=llama_token_to_piece(vocab,t,buf,sizeof(buf),0,false);
             if(len<0)return nullptr;
             out.append(buf,len);
             auto end=out.find("\n\n");
             if(end!=std::string::npos){out.resize(end);break;}
-            if(step==255||llama_decode(ctx,llama_batch_get_one(&t,1)))return nullptr;
+            if(lastStep(step))break;
+            if(llama_decode(ctx,llama_batch_get_one(&t,1)))return nullptr;
         }
         auto result=e->NewByteArray(out.size());
         if(result)e->SetByteArrayRegion(result,0,out.size(),reinterpret_cast<const jbyte*>(out.data()));

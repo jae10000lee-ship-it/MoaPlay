@@ -66,24 +66,25 @@ public final class PackJob extends JobService {
     static synchronized void schedule(Context c,boolean manual,boolean mobile){
         if(JaKoPack.ready(JaKoPack.directory(c.getNoBackupFilesDir())))return;
         if(!manual&&(prefs(c).getBoolean("packPaused",false)||waiting(c)))return;
-        if(manual)prefs(c).edit().putBoolean("packPaused",false).apply();
+        if(manual)prefs(c).edit().remove("packPrev").remove("packLast").remove("packStops").putBoolean("packPaused",false).apply();
         if(JaKoPack.running)return;
-        enqueue(c,mobile);
+        enqueue(c,mobile,0);
     }
-    static synchronized void enqueue(Context c,boolean mobile){
-        revision++;mobileAllowed=mobile;retrying=false;
-        prefs(c).edit().putBoolean("packRetry",false).apply();
+    static synchronized void enqueue(Context c,boolean mobile,long latency){
+        revision++;mobileAllowed=mobile;retrying=latency>0;
+        prefs(c).edit().putBoolean("packRetry",retrying).apply();
         PersistableBundle args=new PersistableBundle();args.putBoolean("mobile",mobile);
         JobInfo.Builder job=new JobInfo.Builder(ID,new ComponentName(c,PackJob.class))
             .setExtras(args).setRequiredNetworkType(mobile?JobInfo.NETWORK_TYPE_ANY:JobInfo.NETWORK_TYPE_UNMETERED)
             .setBackoffCriteria(30000,JobInfo.BACKOFF_POLICY_EXPONENTIAL);
+        if(latency>0)job.setMinimumLatency(latency);
         if(Build.VERSION.SDK_INT>=28)job.setEstimatedNetworkBytes(JaKoPack.TOTAL,0);
         pending=c.getSystemService(JobScheduler.class).schedule(job.build())==JobScheduler.RESULT_SUCCESS;
         if(pending){watch(c);refresh(c,true);}
         else{state="";unwatch(c);notice(c,JaKoPack.progress="예약 실패",false);}
     }
     static synchronized void pause(Context c){
-        prefs(c).edit().putBoolean("packPaused",true).apply();
+        prefs(c).edit().putBoolean("packPaused",true).putBoolean("packRetry",false).apply();
         revision++;state="";unwatch(c);active=null;pending=false;JaKoPack.running=false;JaKoPack.progress="";
         c.getSystemService(JobScheduler.class).cancel(ID);
         c.getSystemService(NotificationManager.class).cancel(ID);
@@ -115,7 +116,7 @@ public final class PackJob extends JobService {
                 if(!JaKoPack.ready(dir))JaKoPack.install(dir,msg->main.post(()->{
                     if(active==p){state=JaKoPack.progress=msg.replace("일본어 번역 모델 준비 ","받는 중 ");notice(this,state,true);}
                 }),()->active!=p);
-                JaKoOnnxTranslator.preload(dir);
+                if(!"llm".equals(prefs(this).getString("engine18","onnx")))JaKoOnnxTranslator.preload(dir);
             }catch(Exception e){
                 boolean space="space".equals(e.getMessage());
                 retry=!space&&!(e instanceof JaKoPack.Permanent);
@@ -137,12 +138,24 @@ public final class PackJob extends JobService {
     public boolean onStopJob(JobParameters p){
         if(active!=p)return false;
         active=null;JaKoPack.running=false;
-        // System interruptions get a fresh scheduling window. A manual stop invalidates this callback.
+        SharedPreferences sp=prefs(this);
+        int reason=Build.VERSION.SDK_INT>=34?p.getStopReason():-1;
+        boolean network=reason==-1||reason==JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY;
+        long now=System.currentTimeMillis(),prev=sp.getLong("packPrev",0),last=sp.getLong("packLast",0);
+        int stops=now>=prev&&now-prev<60000?3:now>=last&&now-last<60000?2:1;
+        sp.edit().putLong("packPrev",last).putLong("packLast",now).putInt("packStops",stops).apply();
+        long delay=CaptionStatus.retryDelay(sp.getBoolean("packPaused",false)||reason==JobParameters.STOP_REASON_USER,network,stops);
+        if(delay<0){
+            revision++;pending=retrying=false;unwatch(this);
+            sp.edit().putBoolean("packPaused",true).putBoolean("packRetry",false).apply();
+            state=JaKoPack.progress=stops>=3?"자동 재시도 중단 · 시스템 제한":"재시도 대기 중지";
+            notice(this,state,false);return false;
+        }
         final int ticket=++revision;
         main.post(()->{
             synchronized(PackJob.class){
                 if(ticket==revision&&pending&&active==null&&!prefs(this).getBoolean("packPaused",false))
-                    enqueue(getApplicationContext(),mobileAllowed);
+                    enqueue(getApplicationContext(),mobileAllowed,delay);
             }
         });
         return false;

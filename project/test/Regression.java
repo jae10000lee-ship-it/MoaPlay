@@ -16,6 +16,17 @@ public class Regression {
         java.nio.FloatBuffer logits=java.nio.FloatBuffer.wrap(new float[]{0,1,4,5,10,2});
         check(dp.pick(logits,5,3)==3&&logits.get(4)<-10000&&logits.get(3)<5);
         System.out.println("PASS input cleaning x6, confidence gates x4, 3-gram and repetition penalty");
+        check(CaptionStatus.retryDelay(false,true,1)==0&&CaptionStatus.retryDelay(false,false,1)>=60000);
+        check(CaptionStatus.retryDelay(false,true,3)<0&&CaptionStatus.retryDelay(true,true,1)<0);
+        check(Japanese.clean("えーと、").isEmpty()&&Japanese.clean("えっとね").equals("えっとね"));
+        for(int i=0;i<4;i++){
+            Sentences windows=new Sentences();
+            check(windows.collect(Arrays.asList(new Cue(0,8000,"山".repeat(70))),"ja",8000,false).isEmpty());
+            check(windows.collect(Arrays.asList(new Cue(8000,16000,"川".repeat(70))),"ja",16000,false).isEmpty());
+            List<Sentences.Group> out=windows.collect(Arrays.asList(new Cue(i==3?16600:16599,i==1?24001:24000,"空".repeat(i==2?46:45))),"ja",24001,true);
+            check(out.size()==(i==0?1:2));
+        }
+        System.out.println("PASS three windows, 24 seconds, 185 characters, 600ms pause and isolated filler");
         check(!CaptionStatus.trim(20)&&!CaptionStatus.trim(5)&&!CaptionStatus.trim(40));
         check(CaptionStatus.trim(10)&&CaptionStatus.trim(15)&&CaptionStatus.trim(80));
         check(CaptionStatus.waitLabel(true,true,false,false,42).equals("오프라인 42%"));
