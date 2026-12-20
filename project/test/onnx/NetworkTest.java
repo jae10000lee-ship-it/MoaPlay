@@ -47,7 +47,7 @@ public class NetworkTest {
         tr.openUntil=System.nanoTime()-1;tr.transport=(u,k,b,m)->answer("성공");
         check("성공".equals(tr.translate("ja","文"))&&tr.openUntil==0);
         tr.transport=(u,k,b,m)->{HttpStatus h=new HttpStatus(429);h.message="requests per day";throw h;};
-        tr.translate("ja","文");check(tr.stored("geminiBlockedUntil")>System.currentTimeMillis());
+        tr.translate("ja","文");check(tr.stored("block198."+tr.modelUsed)>System.currentTimeMillis());
         check(header("https://translation.googleapis.com/v3/projects/",0).equals("Authorization"));
         OnlineTranslator basic=new OnlineTranslator(0,"fake-key","",0,Collections.emptyMap(),()->false);
         basic.transport=(u,k,b,m)->{

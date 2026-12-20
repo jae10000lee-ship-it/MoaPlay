@@ -28,7 +28,7 @@ final class OnlineTranslator implements TextTranslator {
     long stored(String k){try{return Long.parseLong(store.get(k));}catch(Exception e){return 0;}}
     static class HttpStatus extends IOException {
         final int code;
-        long retryAfterMs;
+        long retryAfterMs;boolean daily,minute;
         String message="";
         HttpStatus(int code){super("HTTP "+code);this.code=code;}
         void parse(String header,JSONObject err){
@@ -39,7 +39,13 @@ final class OnlineTranslator implements TextTranslator {
                 JSONObject d=details.optJSONObject(i);
                 if(d==null)continue;
                 if(d.optString("@type").endsWith("RetryInfo")&&delay==null)delay=d.optString("retryDelay");
-                if(d.toString().toLowerCase(Locale.ROOT).contains("perday"))message+=" PerDay";
+                JSONArray violations=d.optJSONArray("violations");
+                if(violations!=null)for(int j=0;j<violations.length();j++){
+                    JSONObject v=violations.optJSONObject(j);if(v==null)continue;
+                    String quota=v.optString("quotaId").toLowerCase(Locale.ROOT);
+                    if(quota.contains("perminute"))minute=true;
+                    else if(quota.contains("perday")||quota.contains("freetier"))daily=true;
+                }
             }
             try{retryAfterMs=Math.max(0,Math.min(30000,(long)(1000*Double.parseDouble(delay.replaceFirst("s$","")))));}catch(Exception ignored){}
         }
@@ -170,6 +176,13 @@ final class OnlineTranslator implements TextTranslator {
         c.add(Calendar.DATE,1);c.set(Calendar.HOUR_OF_DAY,0);c.set(Calendar.MINUTE,0);c.set(Calendar.SECOND,0);c.set(Calendar.MILLISECOND,0);
         return c.getTimeInMillis();
     }
+    static final class Daily extends IOException{}
+    static final class Budget extends IOException{}
+    String lite(String old)throws Exception{
+        if(catalog==null)models();
+        for(String m:PREFERRED)if(m.contains("lite")&&!old.equals(m)&&catalog.contains(m)&&stored("block198."+m)<=System.currentTimeMillis())return m;
+        return null;
+    }
     boolean blocked(){
         if(testOnly)return false;
         if(provider==3&&stored("geminiBlockedUntil")>System.currentTimeMillis()){last="daily";return true;}
@@ -180,13 +193,19 @@ final class OnlineTranslator implements TextTranslator {
     JSONObject request(String url,String auth,JSONObject body,int timeout)throws Exception{
         resolved="";thoughts=httpCode=switchCode=0;tempSwitched=modelChanged=false;
         boolean audio=body.optJSONObject("generationConfig")!=null;boolean scene=timeout==20000;
-        boolean switched=false,limited=false;
+        boolean switched=false,limited=false,dailySwitch=false;
         boolean probe=openUntil!=0;
         modelUsed=provider==3?(testOnly?preferred():pickModel("")):modelId();
         for(int n=0;;n++){
             checkCanceled();
             if(provider==3){
+                if(Limits.blocked(store))throw new Budget();
+                if(!testOnly&&stored("block198."+modelUsed)>System.currentTimeMillis()){
+                    String alt=lite(modelUsed);if(alt==null)throw new Daily();
+                    modelUsed=alt;dailySwitch=true;
+                }
                 url=endpoint(modelUsed);
+                Limits.count(store,modelUsed);
                 body.put("generationConfig",config(modelUsed,scene||audio,scene?StoryState.schema(audio):audio?audioSchema():null));
             }
             try{
@@ -195,7 +214,8 @@ final class OnlineTranslator implements TextTranslator {
                 String version=response.optString("modelVersion","");
                 if(provider==3&&version.matches("gemini-[a-zA-Z0-9._-]{1,90}"))resolved=version;
                 JSONObject usage=response.optJSONObject("usageMetadata");
-                if(provider==3&&usage!=null){thoughts=usage.optInt("thoughtsTokenCount");CostMeter.add(usage);if(meter!=null)meter.record(resolved.isEmpty()?modelUsed:resolved,usage,audio);}
+                if(provider==3&&usage!=null){thoughts=usage.optInt("thoughtsTokenCount");CostMeter.add(usage);if(meter!=null)meter.record(resolved.isEmpty()?modelUsed:resolved,usage,audio);
+                    else new CostMeter(store,"tests",0).record(resolved.isEmpty()?modelUsed:resolved,usage,audio);}
                 if(provider==2&&usage!=null&&meter!=null){
                     JSONObject meta=new JSONObject().put("promptTokenCount",usage.optLong("prompt_tokens")).put("candidatesTokenCount",usage.optLong("completion_tokens"));
                     JSONObject parts=usage.optJSONObject("prompt_tokens_details");
@@ -209,9 +229,14 @@ final class OnlineTranslator implements TextTranslator {
                 int code=h==null?0:h.code;httpCode=code;
                 if(testOnly||provider==1&&(peer!=null||code==403||code==456))throw failure;
                 String msg=h==null?"":h.message.toLowerCase(Locale.ROOT);
-                if(code==429&&provider==3&&msg.matches("(?s).*(per[ _-]?day|daily quota).*")){
-                    store.put("geminiBlockedUntil",""+tomorrow());throw h;
+                if(code==429&&provider==3&&(h.daily||msg.matches("(?s).*(per[ _-]?day|daily quota).*"))){
+                    store.put("block198."+modelUsed,""+tomorrow());
+                    String other=dailySwitch?null:lite(modelUsed);
+                    if(other==null)throw new Daily();
+                    modelUsed=other;dailySwitch=true;continue;
                 }
+                if(code==429&&provider==3&&h.minute&&!limited){limited=true;pause(Math.max(1000,h.retryAfterMs));continue;}
+                if(scene)throw failure;
                 if(provider==3&&!batchMode&&(peer!=null||audio)&&(failure instanceof SocketTimeoutException||handoff("http_"+code)))throw failure;
                 if(probe||n>=3||provider==3&&peer!=null&&(code==429||code==503))throw failure;
                 if(provider==3&&!switched&&(code==404||code==400&&msg.contains("model")&&(msg.contains("not found")||msg.contains("not supported")||msg.contains("unsupported")||msg.contains("not available")||msg.contains("invalid model")))){
@@ -289,7 +314,8 @@ final class OnlineTranslator implements TextTranslator {
     public String problem(){
         switch(last){
             case "no_model":return "사용 가능한 Gemini 모델 없음";
-            case "daily":return "Gemini 일일 한도 초과";
+            case "budget":return "Gemini 추정 예산 상한 도달";
+            case "daily":return "AI 오늘 한도 · "+new java.text.SimpleDateFormat("HH:mm",Locale.KOREA).format(new Date(tomorrow()))+" 재개";
             case "circuit":return "온라인 60초 대기";
             case "http_456":return "HTTP 456 한도 초과";
             case "empty_quota":return "잔량 없음";
@@ -320,7 +346,7 @@ final class OnlineTranslator implements TextTranslator {
         meter=new CostMeter(store,video,from);
         if(peer!=null)peer.meter=meter;
     }
-    void advance(long edge){if(meter!=null)meter.advance(edge);}
+    void advance(long edge){if(meter!=null){if(edge!=Long.MAX_VALUE&&edge>meter.edge)Limits.deep(store,0,edge-meter.edge);meter.advance(edge);}}
     static final Object usageLock=new Object();
     static final long DAY=86400000L;
     static final String FREE="api-free.deepl.com",PRO="api.deepl.com";
@@ -374,8 +400,9 @@ final class OnlineTranslator implements TextTranslator {
     }
     String usageLabel(){
         long left=remaining();
+        if(left==0)return "DeepL 남은 0자 · 자동 제외";
         if(left<0)return stored("deepUsageFailed")!=0?"DeepL 사용량 확인 불가":"";
-        return String.format(Locale.KOREA,"DeepL 남은 %,d자",left)
+        return Limits.remaining(left,store)+String.format(Locale.KOREA," · %,d자",left)
             +(left==0?" · 자동 제외":left<50000?" · 잔량 주의":"")+(stored("deepUsageFailed")!=0?" (마지막 확인)":"");
     }
     static boolean settingsError(String error){return error.matches("http_(400|401|403|404)");}
@@ -416,10 +443,12 @@ final class OnlineTranslator implements TextTranslator {
     }
     boolean quotaOrBusy;
     private String[] single(List<String> texts,String ctx){
+        if(provider==1&&texts.size()>50){last="too_long";return null;}
         ctx=contextLines(ctx,provider==1?8:4);
         if(provider==1&&!testOnly&&!cancel.stopped()&&!disabled){
             refreshUsage(false);
             if(stored("deepUsageStop")>System.currentTimeMillis()){last="http_456";return null;}
+            if(remaining()>=0&&remaining()<50000&&stored("deepAlert198")==0)store.put("deepAlert198","1");
             if(remaining()==0){last="empty_quota";return null;}
             if(peer!=null&&ratio()>0.95){last="low_quota";return null;}
         }
@@ -479,6 +508,7 @@ final class OnlineTranslator implements TextTranslator {
                 synchronized(usageLock){
                     for(String k:new String[]{"deepUsageCount","deepUsageKeyCount"})store.put(k,""+(stored(k)+chars));
                 }
+                Limits.deep(store,chars,0);
                 if(meter!=null)meter.characters("DeepL",chars);
             }
             if(provider==0&&meter!=null){
@@ -490,6 +520,8 @@ final class OnlineTranslator implements TextTranslator {
     }
     void failed(Exception e){
             if(cancel.stopped()||e instanceof InterruptedException){last="canceled";return;}
+            if(e instanceof Daily){last="daily";return;}
+            if(e instanceof Budget){last="budget";return;}
             if(e instanceof HttpStatus){
                 HttpStatus h=(HttpStatus)e;
                 last="http_"+h.code;disabled=h.code==401||h.code==403;if(disabled)disabledReason=last;
