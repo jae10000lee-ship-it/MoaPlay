@@ -10,6 +10,14 @@ public class CacheTest {
    assert MediaId.of(x).equals(MediaId.of(y));assert x.position()==0;
    bytes[bytes.length-1]++;Files.write(b,bytes);assert !MediaId.of(x).equals(MediaId.of(y));
   }finally{Files.delete(a);Files.delete(b);}
+  Path dir=Files.createTempDirectory("pipe");java.io.File f=dir.resolve("video").toFile();
+  try(java.io.InputStream in=new java.io.ByteArrayInputStream(bytes)){
+    try{Transfer.copy(in,f,bytes.length,(n,total)->n==0);throw new AssertionError();}catch(java.io.InterruptedIOException expected){}
+    assert dir.toFile().list().length==0;
+    in.reset();Transfer.copy(in,f,bytes.length,(n,total)->true);assert Arrays.equals(bytes,Files.readAllBytes(f.toPath()));
+  }finally{f.delete();Files.delete(dir);}
+  assert Transfer.reason(new SecurityException(),true).contains("권한");
+  assert Transfer.reason(new java.io.IOException(),true).contains("네트워크");
   List<long[]> spans=Arrays.asList(new long[]{0,30000},new long[]{30000,60000});
   assert SubtitleTimeline.gaps(20000,60000,spans).isEmpty();
   assert SubtitleTimeline.gaps(20000,70000,spans).get(0)[0]==60000;

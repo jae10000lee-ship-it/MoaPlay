@@ -16,7 +16,7 @@ public final class CaptionService extends Service {
     static ParcelFileDescriptor openSource(Context c,Uri u)throws IOException{
         boolean jp=JAPAN.equals(u);
         String name=jp?"japanese.mp4":"sample.mp4";
-        if(!jp&&!SAMPLE.equals(u))return c.getContentResolver().openFileDescriptor(u,"r");
+        if(!jp&&!SAMPLE.equals(u))return Cloud.open(c,u);
         return bundled(c,name,jp);
     }
     private static synchronized ParcelFileDescriptor bundled(Context c,String name,boolean jp)throws IOException{
@@ -268,7 +268,7 @@ public final class CaptionService extends Service {
             }
         }catch(Throwable e){
             android.util.Log.e("MoaPlay","Caption processing failed",e);
-            w.message=w.stop?"생성을 중지했습니다.":"space".equals(e.getMessage())?"모델 저장 공간이 부족합니다.":(w.modelIndex==4?!SenseVoice.ready(SenseVoice.dir(getNoBackupFilesDir())):w.modelIndex!=0&&!SmallModel.at(w.modelIndex).ready(this))?"모델 다운로드 실패 · 다시 시도하거나 기본 모델을 선택하세요.":"자막 생성 실패. 기기 저장 공간과 파일 접근 권한을 확인해 주세요.";
+            w.message=w.stop?"생성을 중지했습니다.":"cloud_missing".equals(e.getMessage())?"임시 영상이 사라졌어요. 드라이브에서 다시 받기 후 시도하세요.":"space".equals(e.getMessage())?"모델 저장 공간이 부족합니다.":(w.modelIndex==4?!SenseVoice.ready(SenseVoice.dir(getNoBackupFilesDir())):w.modelIndex!=0&&!SmallModel.at(w.modelIndex).ready(this))?"모델 다운로드 실패 · 다시 시도하거나 기본 모델을 선택하세요.":"자막 생성 실패. 기기 저장 공간과 파일 접근 권한을 확인해 주세요.";
         }finally{
             new Handler(Looper.getMainLooper()).post(()->{
                 if(lock!=null&&lock.isHeld())lock.release();
