@@ -54,16 +54,20 @@ final class Live {
     final class LocalFallback extends Engine implements AutoCloseable {
         final Context app;
         final int selected;
+        final OnlineTranslator audioClient;
         final Speech speech=new Speech();
         CaptionTranslator translator;
         SenseVoice sense;
         String path,name;
         ArrayList<Cue> rows;
-        LocalFallback(Context app,int selected){this.app=app;this.selected=selected;}
+        LocalFallback(Context app,int selected,OnlineTranslator audioClient){this.app=app;this.selected=selected;this.audioClient=audioClient;}
         void onProgress(long t,long duration){}
         void onText(long a,long b,byte[] text){speech.add(rows,"ja",a,b,new String(text,StandardCharsets.UTF_8).trim());}
         void prepare()throws Exception{
-            if(translator==null)translator=CaptionService.translator(app,"ja","ko",true,msg->phase=msg,()->canceled,true);
+            if(translator==null){
+                translator=CaptionService.translator(app,"ja","ko",true,msg->phase=msg,()->canceled,true);
+                if(translator.online instanceof OnlineTranslator)((OnlineTranslator)translator.online).meter=audioClient.meter;
+            }
             if(path!=null||sense!=null)return;
             if((selected==1||selected==2)&&SmallModel.at(selected).ready(app)){
                 name=selected==1?"Small":"Tiny";path=SmallModel.at(selected).file(app).getAbsolutePath();
@@ -79,7 +83,10 @@ final class Live {
                 prepare();
                 if(sense!=null)onText(a,b,sense.recognize(pcm));
                 else if(recognizePcm(pcm,path,a)!=0)throw new IllegalStateException();
-                translator.apply(rows,"ja");updateCounts(translator);
+                int before=translator.onlineCount;
+                translator.apply(rows,"ja");
+                if(translator.onlineCount>before)fallbackWarning+=" + DeepL";
+                updateCounts(translator);
                 usage=name;
             }catch(Exception|LinkageError e){warning="기기 인식 실패 · 다음 구간 계속";rows.clear();}
             return rows;
@@ -98,12 +105,12 @@ final class Live {
             client.bind(id(uri.toString()),from);
             audioMode=true;
             phase="Gemini 음성 직접 번역";
-            try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri);LocalFallback fallback=new LocalFallback(app,selected)){
+            try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri);LocalFallback fallback=new LocalFallback(app,selected,client)){
                 GeminiStream stream=new GeminiStream(client,from,(rows,edge)->{
                     if(canceled)return;
                     client.advance(edge);
                     if("ok".equals(client.reason())){
-                        if(!rows.isEmpty())onlineCount=++cloudCount;
+                        if(!rows.isEmpty())onlineCount=++cloudCount+(fallback.translator==null?0:fallback.translator.onlineCount);
                         phase="Gemini 음성 직접 번역";usage=client.modelUsed;
                         fallbackWarning="";warning=client.notice();
                     }
@@ -115,7 +122,8 @@ final class Live {
                 });
                 stream.local=(pcm,a,b)->{
                     phase="기기 처리 중";
-                    fallbackWarning="Gemini "+client.problem()+" → 기기 처리 중"+(client.disabled?"":" (자동 복귀)");
+                    fallbackWarning=(OnlineTranslator.settingsError(client.reason())?"Gemini 설정 확인 필요":
+                        client.disabled?"Gemini 음성 이용 불가":"Gemini 음성 일시 오류")+" → 기기 인식";
                     warning=fallbackWarning;
                     return fallback.segment(pcm,a,b);
                 };
@@ -132,7 +140,7 @@ final class Live {
             if(canceled)return;
             int rc=7;
             Context app=context.getApplicationContext();
-            boolean localOnly=audioMode;
+            boolean audioBackup=audioMode;
             if(audioMode){
                 try{rc=audio(app,uri,track,selected,listener);}
                 catch(Exception|LinkageError e){rc=7;warning="Gemini 음성 처리 오류";}
@@ -143,14 +151,14 @@ final class Live {
                 }
                 audioMode=false;
             }
-            int model=localOnly?(selected==3?SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir()))?3:0:selected>0&&SmallModel.at(selected).ready(app)?selected:0):selected;
-            if(localOnly){
-                fallbackWarning+=" → "+(model==3?"SenseVoice":model==1?"Small":model==2?"Tiny":"Base")+" 기기 번역";
+            int model=audioBackup?(selected==3?SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir()))?3:0:selected>0&&SmallModel.at(selected).ready(app)?selected:0):selected;
+            if(audioBackup){
+                fallbackWarning+=" → "+(model==3?"SenseVoice":model==1?"Small":model==2?"Tiny":"Base")+" 기기 인식"+(OnlineKey.dual(app.getSharedPreferences("moa",Context.MODE_PRIVATE),true)?" + DeepL":"");
                 warning=fallbackWarning;phase="기기 번역 전환 중";usage="";
             }
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);
                 SenseVoice sense=model==3?SenseVoice.open(app.getNoBackupFilesDir(),msg->phase=msg,()->canceled):null;
-                CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled,localOnly)){
+                CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled,audioBackup)){
                 tr.video(id(uri.toString()),from);
                 String path=sense!=null?"sense-ja":(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();
                 phase="인식 중";

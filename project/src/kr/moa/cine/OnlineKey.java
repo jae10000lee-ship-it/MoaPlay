@@ -26,9 +26,10 @@ final class OnlineKey {
     static boolean dual(SharedPreferences p,boolean live){
         return p.getBoolean(live?"dualLive196":"dualBatch196",false)&&has(p,1)&&has(p,3);
     }
-    static int primary(SharedPreferences p,boolean live){return dual(p,live)?(live?1:3):p.getInt("provider19",0);}
+    static int order(SharedPreferences p){return p.getInt("dualLiveOrder197",0)==1?1:0;}
+    static int primary(SharedPreferences p,boolean live){return dual(p,live)?(live&&order(p)==0?1:3):p.getInt("provider19",0);}
     static String revision(SharedPreferences p){
-        return p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true);
+        return p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p);
     }
     static void drop(String alias){
         try{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);s.deleteEntry(alias);}catch(Exception ignored){}
@@ -36,7 +37,7 @@ final class OnlineKey {
     static synchronized void clear(SharedPreferences p){
         SharedPreferences.Editor e=p.edit();
         for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage"))e.remove(k);
-        e.remove("gemLiveModel").remove("gemBatchModel").remove("dualLive196").remove("dualBatch196")
+        e.remove("deeplHost").remove("gemLiveModel").remove("gemBatchModel").remove("dualLive196").remove("dualBatch196")
             .remove("geminiBlockedUntil").remove("liveGenAi194").remove("batch192").remove("liveOnline192")
             .putBoolean("online19",false).remove("provider19").apply();
         openError="";drop(ALIAS);for(int n=0;n<4;n++)drop(alias(n));
@@ -74,6 +75,7 @@ final class OnlineKey {
             e.putString(modelKey(live),id).remove("geminiBlockedUntil");
             for(boolean l:new boolean[]{true,false})e.remove(scope("gemModel",l)).remove(scope("gemModelCode",l));
         }
+        if(n==1)e.remove("deeplHost");
         if(n==1)for(String k:p.getAll().keySet())if(k.startsWith("deepUsage"))e.remove(k);
         e.putInt("provider19",n).putBoolean("online19",true)
             .putBoolean("batch192",!live||enabled(p,false)).putBoolean("liveOnline192",live||enabled(p,true))
@@ -87,13 +89,17 @@ final class OnlineKey {
     static boolean enabled(SharedPreferences p,boolean live){
         return p.getBoolean("online19",false)&&p.getBoolean(live?"liveOnline192":"batch192",!live);
     }
+    static OnlineTranslator audioBackup(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> terms){
+        if(!dual(p,true)||!enabled(p,true))return null;
+        return open(p,()->cancel.stopped()||!enabled(p,true)||!dual(p,true)||!p.getBoolean("liveGenAi194",false),terms,true,1);
+    }
     static synchronized OnlineTranslator route(SharedPreferences p,boolean live,CaptionTranslator.Cancel cancel,Map<String,String> dict){
         int first=primary(p,live);
         boolean joint=dual(p,live);
         CaptionTranslator.Cancel stop=()->cancel.stopped()||!enabled(p,live)||joint!=dual(p,live)||first!=primary(p,live);
         OnlineTranslator tr=open(p,stop,dict,live,first);
-        if(joint){
-            OnlineTranslator second=open(p,stop,dict,live,live?3:1);
+        if(joint&&(tr!=null||first==1)){
+            OnlineTranslator second=open(p,stop,dict,live,first==3?1:3);
             if(tr==null)return second;
             tr.peer=second;
         }

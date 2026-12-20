@@ -12,13 +12,13 @@ public class RoutingTest {
         tr.catalog.add(BATCH);return tr;
     }
     static class Deep implements Transport {
-        int get,post,status,count;String ctx;
+        int get,post,status,count;String ctx,text;
         public String get(String u,String auth,int t)throws Exception{
             check(u.endsWith("/v2/usage")&&auth.equals("DeepL-Auth-Key fake:fx"));get++;
             return new JSONObject().put("character_limit",10000).put("character_count",count).toString();
         }
         public String post(String u,String k,String b,int ms)throws Exception{
-            post++;ctx=new JSONObject(b).optString("context");
+            post++;text=new JSONObject(b).getJSONArray("text").getString(0);ctx=new JSONObject(b).optString("context");
             if(status!=0)throw new HttpStatus(status);
             return new JSONObject().put("translations",new JSONArray().put(new JSONObject().put("text","딥엘"))).toString();
         }
@@ -46,7 +46,7 @@ public class RoutingTest {
         Deep d=new Deep();d.status=456;d.count=7000;
         OnlineTranslator t=deep(d);t.peer=gem("");t.peer.transport=(u,k,b,ms)->answer("제미나이");
         check("제미나이".equals(t.translate("ja","話","0\n1\n2\n3\n4\n5\n6\n7\n8"))&&d.get==2&&d.post==1&&d.ctx.equals("1\n2\n3\n4\n5\n6\n7\n8"));
-        check(t.notice().contains("456")&&t.notice().contains("70.0%"));
+        check(t.notice().contains("456")&&t.notice().contains("3,000자"));
         check("제미나이".equals(t.translate("ja","話"))&&d.get==2&&d.post==1);
         Deep low=new Deep();low.count=9501;t=deep(low);t.peer=gem("");t.peer.transport=(u,k,b,ms)->answer("전환");
         check("전환".equals(t.translate("ja","話"))&&low.get==1&&low.post==0);

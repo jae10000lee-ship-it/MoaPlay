@@ -30,7 +30,7 @@ final class CaptionTranslator implements AutoCloseable {
         fileHash=key.substring(0,8);
         if(online instanceof OnlineTranslator)((OnlineTranslator)online).bind(key,start);
     }
-    boolean deepContext(){return online instanceof OnlineTranslator&&((OnlineTranslator)online).provider==1&&live;}
+    boolean deepContext(){return live&&online instanceof OnlineTranslator&&(((OnlineTranslator)online).provider==1||((OnlineTranslator)online).peer!=null);}
     String notice(){return online instanceof OnlineTranslator?((OnlineTranslator)online).notice():"";}
     final Deque<String> history=new ArrayDeque<>();
     String context(){

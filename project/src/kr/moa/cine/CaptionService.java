@@ -29,7 +29,7 @@ public final class CaptionService extends Service {
     static CaptionTranslator translator(Context context,String lang,String target,boolean live,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel){
         return translator(context,lang,target,live,status,cancel,false);
     }
-    static CaptionTranslator translator(Context context,String lang,String target,boolean live,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel,boolean localOnly){
+    static CaptionTranslator translator(Context context,String lang,String target,boolean live,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel,boolean audioBackup){
         SharedPreferences settings=context.getSharedPreferences("moa",MODE_PRIVATE);
         boolean llmPrimary=!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))
             &&"llm".equals(settings.getString("engine18","onnx"))&&LlamaPack.ready(LlamaPack.directory(context.getNoBackupFilesDir()));
@@ -55,12 +55,12 @@ public final class CaptionService extends Service {
         tr.assist=settings.getBoolean("phrases18",true);
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
         tr.live=live;
-        if(!localOnly&&OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
-            OnlineTranslator client=OnlineKey.route(settings,live,cancel,tr.personal);
+        if(OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
+            OnlineTranslator client=audioBackup?OnlineKey.audioBackup(settings,cancel,tr.personal):OnlineKey.route(settings,live,cancel,tr.personal);
             if(client!=null)client.batchMode=!live;
             tr.online=client;
-            tr.onlineName=OnlineTranslator.NAMES[OnlineKey.primary(settings,live)];
-            if(tr.online==null)tr.onlineFailure="키 오류 · 다시 입력";
+            tr.onlineName=audioBackup?"DeepL":OnlineTranslator.NAMES[OnlineKey.primary(settings,live)];
+            if(tr.online==null&&(!audioBackup||OnlineKey.dual(settings,true)))tr.onlineFailure="키 오류 · 다시 입력";
         }
         if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))&&"llm".equals(settings.getString("engine18","onnx"))){
             File dir=LlamaPack.directory(context.getNoBackupFilesDir());

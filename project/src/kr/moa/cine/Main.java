@@ -403,10 +403,10 @@ public final class Main extends Ui implements Live.Listener {
     }
     void consent(boolean realtime,Runnable next){
         confirm((realtime?"실시간":"전체 생성·미리보기")+" 온라인 번역에 동의하시나요?",
-            "일본어 → 한국어 자막을 "+(realtime?"한 문장씩":"한 번에 최대 12문장씩")+" 전송합니다. Google Cloud에는 문장만, DeepL에는 직전 최대 8줄의 문맥도, GPT·Gemini에는 관련 용어·말투도 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 음성은 실시간 전용 모드에 별도 동의한 경우에만 3.5~4초씩 Gemini에 보냅니다. 서비스 요금이 발생할 수 있습니다. 키는 암호화해 저장하며 저장하면 이 모드가 켜집니다. 키는 서비스별로 저장합니다. 두 모드의 단일 서비스가 함께 바뀌며 병행 설정과 음성 전송 동의는 해제됩니다. DeepL은 사용량을 조회합니다. Gemini는 사용 가능한 모델 목록을 확인하고 지정 모델을 사용할 수 없으면 다른 Flash 모델을 시도합니다. 연결 테스트는 예문 こんにちは를 보냅니다.","동의하고 계속",next);
+            "일본어 → 한국어 자막을 "+(realtime?"한 문장씩":"한 번에 최대 12문장씩")+" 전송합니다. Google Cloud에는 문장만, DeepL에는 직전 최대 8줄의 문맥도, GPT·Gemini에는 관련 용어·말투도 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 음성은 실시간 전용 모드에 별도 동의한 경우에만 3.5~4초씩 Gemini에 보냅니다. 서비스 요금이 발생할 수 있습니다. 키는 암호화해 저장하며 저장하면 이 모드가 켜집니다. 키는 서비스별로 저장합니다. 두 모드의 단일 서비스가 함께 바뀌며 병행 설정과 음성 전송 동의는 해제됩니다. DeepL은 남은 글자 수를 조회합니다. Gemini는 사용 가능한 모델 목록을 확인하고 지정 모델을 사용할 수 없으면 다른 Flash 모델을 시도합니다. 연결 테스트는 예문 こんにちは를 보냅니다.","동의하고 계속",next);
     }
     String providerLabel(boolean live){
-        if(OnlineKey.dual(prefs,live))return live?"DeepL → Gemini":"Gemini → DeepL";
+        if(OnlineKey.dual(prefs,live))return OnlineKey.primary(prefs,live)==1?"DeepL → Gemini":"Gemini → DeepL";
         return providers[prefs.getInt("provider19",0)];
     }
     void styleControls(Sheet sh){
@@ -509,17 +509,37 @@ public final class Main extends Ui implements Live.Listener {
             e.apply();dialog.dismiss();
         });
     }
+    String dualNotice(int order){
+        return (order==1?"Gemini 실패·시간초과·429/503 시에만 DeepL 전송. 서버·설정 오류와 한도 초과, 일시 차단도 포함합니다.":
+            "실시간 텍스트를 DeepL에 보냅니다. 실패하거나 잔량이 5% 미만이면 Gemini에 보냅니다.")+
+            " 음성 직접 번역을 별도로 켜면 Gemini가 먼저 처리합니다. 실패 구간은 기기에서 인식한 텍스트만 DeepL로 보냅니다.";
+    }
     void onlineActions(Sheet sh,boolean realtime){
         CheckBox both=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);
         both.setTextColor(FG);
-        both.setText(realtime?"실시간 텍스트 · DeepL → Gemini":"일괄 장면 번역 · Gemini → DeepL");
+        if(realtime){
+            int[] order={OnlineKey.order(prefs)};
+            LinearLayout strip=put(sh.body,row(),MATCH_PARENT,46);
+            choices(strip,new String[]{"빠르게 · DeepL 우선","품질 · Gemini 우선"},order,()->{
+                int next=order[0],old=OnlineKey.order(prefs);
+                if(next==old)return;
+                Runnable save=()->{
+                    prefs.edit().putInt("dualLiveOrder197",next).apply();
+                    order[0]=next;paintChoices(strip,next);
+                };
+                if(!OnlineKey.dual(prefs,true)){save.run();return;}
+                order[0]=old;paintChoices(strip,old);
+                confirm("번역 순서를 바꿀까요?",dualNotice(next),"동의하고 변경",save);
+            });
+            watchSheet(sh,()->both.setText(OnlineKey.order(prefs)==1?"실시간 텍스트 · Gemini → DeepL":"실시간 텍스트 · DeepL → Gemini"));
+        }else both.setText("일괄 장면 번역 · Gemini → DeepL");
         String flag=realtime?"dualLive196":"dualBatch196";
         both.setOnClickListener(v->{
             if(!both.isChecked()){prefs.edit().remove(flag).apply();return;}
             both.setChecked(false);
             if(!OnlineKey.has(prefs,1)||!OnlineKey.has(prefs,3)){toast("아래에서 Gemini와 DeepL 키를 각각 등록하세요.");return;}
             confirm("두 서비스 사용에 동의하시나요?",(realtime?
-                "실시간 텍스트를 DeepL에 보냅니다. 실패하거나 잔량이 5% 미만이면 Gemini에 보냅니다. 음성 직접 번역은 별도 동의한 Gemini에서만 처리합니다.":
+                dualNotice(OnlineKey.order(prefs)):
                 "일괄·미리보기에서 Gemini가 장면을 번역합니다. 429·503 오류 시 DeepL에 보냅니다.")+
                 " 자막과 문맥(DeepL 최대 직전 8줄), Gemini에는 관련 용어·말투도 전송합니다. API 요금이 발생할 수 있습니다. DeepL 사용량도 조회합니다.",
                 "동의하고 켜기",()->prefs.edit().putBoolean(flag,true).putBoolean(realtime?"liveOnline192":"batch192",true).apply());
@@ -1592,7 +1612,7 @@ public final class Main extends Ui implements Live.Listener {
             if(!OnlineKey.enabled(prefs,true)||(prefs.getInt("provider19",-1)!=3&&!OnlineKey.dual(prefs,true))){toast("먼저 실시간 온라인 번역에서 Gemini를 켜세요.");return;}
             if(src[0]!=3||dst[0]!=1){toast("음성 언어를 일본어로, 자막을 한국어로 선택하세요.");return;}
             confirm("Gemini 음성 전송에 동의하시나요?",
-                "실시간 일본어 → 한국어 자막을 켤 때마다 영상의 음성(3.5~4초씩), 직전 대사 최대 두 건과 번역, 관련 용어·말투를 Google에 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 재시도와 Flash Lite 우회에도 데이터와 API 요금이 발생할 수 있습니다.",
+                "실시간 일본어 → 한국어 자막을 켤 때마다 영상의 음성(3.5~4초씩), 직전 대사 최대 두 건과 번역, 관련 용어·말투를 Google에 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 실시간 병행을 함께 켜면 실패 구간의 기기 인식문과 문맥을 DeepL에 보냅니다. 음성은 DeepL에 보내지 않습니다. 데이터와 API 요금이 발생할 수 있습니다.",
                 "동의하고 켜기",()->prefs.edit().putBoolean("liveGenAi194",true).apply());
         });
         modelControls(sh,src,dst,quality,false,true);

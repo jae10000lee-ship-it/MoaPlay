@@ -26,7 +26,7 @@ public class AudioTest {
         };
         int[] calls={0},published={0};
         tr.transport=(url,auth,body,ms)->{
-            check(ms==12000&&!body.contains(auth)&&!url.contains(auth));
+            check(ms==6000&&!body.contains(auth)&&!url.contains(auth));
             JSONObject obj=new JSONObject(body),cfg=obj.getJSONObject("generationConfig");
             check(!cfg.has("temperature")&&cfg.has("responseSchema")&&cfg.getJSONObject("thinkingConfig").getString("thinkingLevel").equals("minimal"));
             check(cfg.getString("responseMimeType").equals("application/json"));
@@ -68,7 +68,7 @@ public class AudioTest {
         check("성공".equals(tr.translate("ja","成功"))&&tr.modelUsed.equals(OnlineTranslator.PREFERRED[1]));
         check("성공".equals(tr.translate("ja","成功"))&&calls[0]==4&&tr.resolved.equals("gemini-mock"));
         calls[0]=0;tr.batchMode=false;tr.catalog=Collections.singleton(OnlineTranslator.PREFERRED[0]);
-        tr.transport=(url,auth,body,ms)->{check(ms==12000);calls[0]++;throw new SocketTimeoutException();};
+        tr.transport=(url,auth,body,ms)->{check(ms==6000);calls[0]++;throw new SocketTimeoutException();};
         int[] local={0},remote={0};
         GeminiStream recovery=new GeminiStream(tr,0,(rows,t)->{if(!rows.isEmpty()&&rows.get(0).text.equals("복구"))remote[0]++;});
         recovery.local=(pcm,a,b)->{local[0]++;check(a==14000&&b==17500);return new ArrayList<>();};
