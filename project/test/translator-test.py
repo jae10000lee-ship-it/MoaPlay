@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory() as temp:
    grouped.live=true;
    gem.transport=(url,auth,body)->{requests[0]++;throw new OnlineTranslator.HttpStatus(429);};
    use(grouped,"ja","予定の確認です。");
+   truth(grouped.progress("처리 중").contains("Gemini 실패(HTTP 429")&&grouped.progress("처리 중").endsWith("ONNX 대체 중"));
    truth(grouped.warning().contains("HTTP 429")&&grouped.directCount==1&&requests[0]==2);
  }
  System.out.println("PASS Gemini native 12:1 ordering, malformed numbering, 429 fallback");

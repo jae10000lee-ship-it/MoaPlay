@@ -30,16 +30,23 @@ public final class CaptionService extends Service {
         SharedPreferences settings=context.getSharedPreferences("moa",MODE_PRIVATE);
         boolean llmPrimary=!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))
             &&"llm".equals(settings.getString("engine18","onnx"))&&LlamaPack.ready(LlamaPack.directory(context.getNoBackupFilesDir()));
+        // All local engines report through the same fallback-aware status line.
+        class LocalStatus implements CaptionTranslator.Status {
+            CaptionTranslator owner;
+            public void set(String msg){status.set(owner==null?msg:owner.progress(msg));}
+        }
+        LocalStatus localStatus=new LocalStatus();
         JaKoOnnxTranslator direct=null;
         if("ko".equals(target)&&("auto".equals(lang)||"ja".equals(lang))&&context.getSharedPreferences("moa",MODE_PRIVATE).getBoolean("direct15",true)){
             File dir=JaKoPack.directory(context.getNoBackupFilesDir());
-            direct=new JaKoOnnxTranslator(dir,status,cancel,live,true);
+            direct=new JaKoOnnxTranslator(dir,localStatus,cancel,live,true);
             Context app=context.getApplicationContext();
             direct.download=()->PackJob.schedule(app,false,false);
             try{if(!llmPrimary&&("ja".equals(lang)||JaKoPack.ready(dir)))direct.warm();}
             catch(RuntimeException|LinkageError error){direct.close();direct=null;}
         }
-        CaptionTranslator tr=new CaptionTranslator(target,status,cancel,direct,new MlKitTranslator(target,status,cancel,live));
+        CaptionTranslator tr=new CaptionTranslator(target,status,cancel,direct,new MlKitTranslator(target,localStatus,cancel,live));
+        localStatus.owner=tr;
         TranslationLog.init(context.getFilesDir());
         tr.record=()->settings.getBoolean("diag19",false);
         tr.assist=settings.getBoolean("phrases18",true);
@@ -47,11 +54,12 @@ public final class CaptionService extends Service {
         tr.live=live;
         if(OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
             tr.online=OnlineKey.open(settings,()->cancel.stopped()||!OnlineKey.enabled(settings,live),tr.personal);
+            tr.onlineName=OnlineTranslator.NAMES[settings.getInt("provider19",0)];
             if(tr.online==null)tr.onlineFailure="키 오류 · 다시 입력";
         }
         if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))&&"llm".equals(settings.getString("engine18","onnx"))){
             File dir=LlamaPack.directory(context.getNoBackupFilesDir());
-            LlamaTranslator local=new LlamaTranslator(dir,settings.getInt("talk18",0),tr.personal,cancel,status);
+            LlamaTranslator local=new LlamaTranslator(dir,settings.getInt("talk18",0),tr.personal,cancel,localStatus);
             local.pss=()->{
                 Debug.MemoryInfo info=new Debug.MemoryInfo();
                 Debug.getMemoryInfo(info);return info.getTotalPss();
@@ -186,6 +194,7 @@ public final class CaptionService extends Service {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT);
         File draft=partial(this,w.uri),dest=file(this,w.uri);
         try(ParcelFileDescriptor fd=openSource(this,w.uri);
+            SenseVoice sense=w.modelIndex==4&&"ja".equals(w.lang)?SenseVoice.open(getNoBackupFilesDir(),msg->status(w,msg),()->w.stop):null;
             CaptionTranslator tr=translator(this,w.lang,w.target,false,msg->status(w,msg),()->w.stop)){
             tr.fileHash=id(w.uri.toString()).substring(0,8);
             if(w.resume){
@@ -193,7 +202,7 @@ public final class CaptionService extends Service {
                 prior.removeIf(c->c.b>w.from);
                 w.add(prior);
             }
-            String path=(w.modelIndex!=0?SmallModel.at(w.modelIndex).get(this,msg->status(w,msg),()->w.stop):model(this)).getAbsolutePath();
+            String path=sense!=null?"sense-ja":(w.modelIndex!=0?SmallModel.at(w.modelIndex).get(this,msg->status(w,msg),()->w.stop):model(this)).getAbsolutePath();
             status(w,"음성 인식 준비 중");
             w.started=SystemClock.elapsedRealtime();
             Engine.interrupt(false);
@@ -203,6 +212,7 @@ public final class CaptionService extends Service {
             if("ko".equals(w.target)&&("ja".equals(w.lang)||"auto".equals(w.lang)))
                 tr.partial=(out,edge)->{if(!w.stop){w.add(out);w.now=edge;w.originals=priorOriginals+tr.originals;}};
             Engine engine=new Engine(){
+                byte[] samples(float[] pcm){return sense.recognize(pcm);}
                 long setup;
                 final Speech speech=new Speech();
                 final int previous=w.originals;
@@ -249,7 +259,7 @@ public final class CaptionService extends Service {
             }
         }catch(Throwable e){
             android.util.Log.e("MoaPlay","Caption processing failed",e);
-            w.message=w.stop?"생성을 중지했습니다.":"metered".equals(e.getMessage())?SmallModel.WIFI:"space".equals(e.getMessage())?"모델 저장 공간이 부족합니다.":w.modelIndex!=0&&!SmallModel.at(w.modelIndex).ready(this)?"모델 다운로드 실패 · 다시 시도하거나 기본 모델을 선택하세요.":"자막 생성 실패. 기기 저장 공간과 파일 접근 권한을 확인해 주세요.";
+            w.message=w.stop?"생성을 중지했습니다.":"space".equals(e.getMessage())?"모델 저장 공간이 부족합니다.":(w.modelIndex==4?!SenseVoice.ready(SenseVoice.dir(getNoBackupFilesDir())):w.modelIndex!=0&&!SmallModel.at(w.modelIndex).ready(this))?"모델 다운로드 실패 · 다시 시도하거나 기본 모델을 선택하세요.":"자막 생성 실패. 기기 저장 공간과 파일 접근 권한을 확인해 주세요.";
         }finally{
             new Handler(Looper.getMainLooper()).post(()->{
                 if(lock!=null&&lock.isHeld())lock.release();

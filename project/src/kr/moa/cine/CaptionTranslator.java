@@ -32,7 +32,12 @@ final class CaptionTranslator implements AutoCloseable {
         return v.length()>400?v.substring(v.length()-400):v;
     }
     boolean live;
-    String onlineFailure="";
+    String onlineFailure="",onlineName="",alternative="";
+    String issue(){return onlineFailure.isEmpty()?"":"온라인 "+onlineName+" 실패("+onlineFailure+")";}
+    String progress(String msg){
+        if(onlineFailure.isEmpty()||alternative.isEmpty())return msg;
+        return issue()+" → "+alternative+" 대체 중";
+    }
     private List<Sentences.Group> windowGroups;
     private int cursor;
     private final Map<TextTranslator,Map<Sentences.Group,String>> results=new IdentityHashMap<>();
@@ -65,6 +70,11 @@ final class CaptionTranslator implements AutoCloseable {
     }
     String attempt(TextTranslator tr,String name,String input,Sentences.Group g,StringBuilder trace){
         if(tr==null||cancel.stopped())return null;
+        if(tr==online)onlineName=tr.providerName();
+        else if(!onlineFailure.isEmpty()){
+            alternative=tr==llm?"Hy-MT2":tr==primary?"ONNX":"ML Kit";
+            status.set(progress(""));
+        }
         if(trace.length()>0)trace.append(" > ");
         trace.append(name).append(':');
         try{
@@ -74,7 +84,7 @@ final class CaptionTranslator implements AutoCloseable {
             trace.append(reason);
             if(tr==online&&empty&&!cancel.stopped()&&!"unavailable".equals(reason)&&!"canceled".equals(reason)){
                 onlineFailure="parse".equals(reason)?"응답 형식 오류":tr.problem();
-                status.set("온라인 "+onlineFailure+" · 기기 번역으로 전환");
+                status.set(issue()+" · 기기 번역으로 전환");
             }
             return empty?null:v.trim().replaceAll("\\s+"," ");
         }catch(Exception|LinkageError|OutOfMemoryError e){trace.append("exception:").append(e.getClass().getSimpleName());return null;}
@@ -82,7 +92,7 @@ final class CaptionTranslator implements AutoCloseable {
     final Sentences sentences=new Sentences();
     long latest;
     String llmFailure="";
-    String warning(){return (onlineFailure.isEmpty()?"":" · 온라인 "+onlineFailure+" → 기기 번역")+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
+    String warning(){return (onlineFailure.isEmpty()?"":" · "+issue()+" → "+(alternative.isEmpty()?"기기 번역":alternative+" 대체"))+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
     String usage(){
         String model=directCount>0&&backupCount>0?"혼합 ONNX + ML Kit":directCount>0?"ONNX":backupCount>0?"ML Kit":"";
         if(llmCount>0)model="LLM "+llmCount+" "+model;
@@ -128,6 +138,7 @@ final class CaptionTranslator implements AutoCloseable {
                 }
             }
             if(!cancel.stopped()){
+                if(!onlineFailure.isEmpty()&&!"online".equals(used))alternative="phrase".equals(used)?"회화 사전":"original".equals(used)?"원문":alternative;
                 if(record.getAsBoolean())TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,g.text,text==null?g.text:text);
                 if(pair&&text!=null){if(history.size()==2)history.removeFirst();history.addLast(g.text+"\n"+text);}
             }

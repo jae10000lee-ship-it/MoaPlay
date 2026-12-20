@@ -15,7 +15,7 @@ public class SenseTest extends Engine{
         SenseTest test=new SenseTest();
         try(SenseVoice model=new SenseVoice(new File(args[0]))){
             test.asr=model;
-            if(test.transcribe(0,"sense-ja","live/ja",0,0,0,false,()->0)!=0||test.count<2)throw new AssertionError();
+            if(test.transcribe(0,"sense-ja",args.length==1?"live/ja":"ja",0,0,0,false,()->0)!=0||test.count<2)throw new AssertionError();
             System.out.println("PASS SenseVoice "+test.count);
         }
     }

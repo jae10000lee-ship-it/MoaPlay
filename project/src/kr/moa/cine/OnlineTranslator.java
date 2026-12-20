@@ -6,7 +6,7 @@ import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class OnlineTranslator implements TextTranslator {
-    static final String GEMINI="gemini-flash-latest";
+    static final String GEMINI="gemini-2.5-flash";
     interface Transport {String post(String url,String auth,String body)throws Exception;}
     static class HttpStatus extends IOException {
         final int code;
@@ -49,6 +49,8 @@ final class OnlineTranslator implements TextTranslator {
     OnlineTranslator(int p,String k,String id,int s,Map<String,String> dict,CaptionTranslator.Cancel stop){
         provider=p;key=k;project=id;style=s;terms=dict;cancel=stop;
     }
+    static final String[] NAMES={"Google Cloud","DeepL","GPT","Gemini"};
+    public String providerName(){return NAMES[provider];}
     public String reason(){return last;}
     public String problem(){
         switch(last){

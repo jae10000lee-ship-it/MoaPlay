@@ -1,4 +1,5 @@
-모아플레이 1.9.2
+모아플레이 1.9.3
+실시간과 일괄 생성은 각각 켜고 끌 수 있습니다. 저장한 인증 정보는 두 모드가 공유합니다.
 실시간은 별도 동의 시 한 문장씩, 일괄·미리보기는 동의 시 최대 12문장씩 전송합니다.
 선택 다운로드 음성 모델 SenseVoiceSmall (Alibaba Group, FunAudioLLM) · INT8 ONNX 변환 csukuangfj / sherpa-onnx
 https://huggingface.co/FunAudioLLM/SenseVoiceSmall

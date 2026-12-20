@@ -18,6 +18,9 @@ public class Regression {
         check(nearby.size()==1);
         unique.add(nearby,"ja",2200,2800,"そうです。");
         check(nearby.size()==2);
+        check(Japanese.sense("えーと、").isEmpty()&&Japanese.sense("え？").equals("え？")&&Japanese.sense("はい").equals("はい"));
+        check(JaKoPhrases.polish("今作業しています。","지금 작업하고 있습니다.").equals("지금 작업하고 있어요."));
+        check(JaKoPhrases.polish("大丈夫ですか？","괜찮습니까?").equals("괜찮아요?"));
         DecodePolicy dp=new DecodePolicy();
         for(int n=0;n<5;n++)dp.ids[n]=2+n%3;
         java.nio.FloatBuffer logits=java.nio.FloatBuffer.wrap(new float[]{0,1,4,5,10,2});

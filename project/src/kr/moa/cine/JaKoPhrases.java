@@ -176,6 +176,12 @@ final class JaKoPhrases {
         if(text==null)return null;
         text=text.trim().replaceAll("\\s+"," ").replaceAll(" +([,.!?])","$1").replaceAll("[.]([!?])$","$1");
         if(source.matches(".*[0-9０-９].*"))text=preserveUnit(source,text);
+        if(source.matches(".*(?:です|ます|ました|ません|ください)[。！!]?")){
+            text=text.replaceFirst("하는 것이 가능합니다([.!]?)$","할 수 있어요$1")
+                .replaceFirst("할 수 있습니다([.!]?)$","할 수 있어요$1")
+                .replaceFirst("하고 있습니다([.!]?)$","하고 있어요$1")
+                .replaceFirst("해 주시기 바랍니다([.!]?)$","해 주세요$1");
+        }
         if(source.matches("^(?:すみません|すいません)[、,].*(?:どこ|何時|いくら|どちら|どの|どうやって).*"))
             text=text.replaceFirst("^(?:죄송합니다|미안합니다)[,.]?\\s*","실례지만, ");
         if(source.matches(".*(?:ですか|ますか|でしょうか)[？?。]?$")){
@@ -184,7 +190,7 @@ final class JaKoPhrases {
             text=text.replaceFirst("어디입니까[?.]?$","어디인가요?").replaceFirst("있습니까[?.]?$","있나요?")
                 .replaceFirst("걸립니까[?.]?$","걸리나요?").replaceFirst("얼마입니까[?.]?$","얼마인가요?")
                 .replaceFirst("몇 시입니까[?.]?$","몇 시인가요?").replaceFirst("됩니까[?.]?$","되나요?")
-                .replaceFirst("없습니까[?.]?$","없나요?");
+                .replaceFirst("없습니까[?.]?$","없나요?").replaceFirst("무엇입니까[?.]?$","뭔가요?").replaceFirst("괜찮습니까[?.]?$","괜찮아요?").replaceFirst("가능합니까[?.]?$","가능한가요?");
         }
         return text;
     }

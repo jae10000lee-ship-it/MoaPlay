@@ -45,7 +45,7 @@ final class Live {
             int rc=7;
             Context app=context.getApplicationContext();
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);
-                SenseVoice sense=model==3?SenseVoice.open(app.getNoBackupFilesDir(),msg->phase=msg,()->canceled,()->PackJob.metered(app)):null;
+                SenseVoice sense=model==3?SenseVoice.open(app.getNoBackupFilesDir(),msg->phase=msg,()->canceled):null;
                 CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled)){
                 tr.fileHash=id(uri.toString()).substring(0,8);
                 String path=sense!=null?"sense-ja":(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();

@@ -112,11 +112,11 @@ struct Job {
     // If there is no pause, allow 500 ms of right context on the current window.
     bool overlap=false,firstVoice=true,sense=false;
     bool ja() const {return language=="ja";}
-    int readySamples() const {return live?40000:28*16000;}
+    int readySamples() const {return (live||sense)?40000:28*16000;}
     int scanned=0,quiet=0;
     double peakPower=0;
     int split(bool final){
-        if(live){
+        if(live||sense){
             // Scan each decoded frame once, including the first window after a seek.
             for(;scanned+320<=min(72000,(int)pcm.size());scanned+=320){
                 double v=framePower(scanned);
@@ -134,8 +134,8 @@ struct Job {
         return e/80;
     }
     int boundary(){
-        int cut=live?56000:26*16000;
-        int lo=(live?40000:21*16000),hi=(live?64000:27*16000);
+        int cut=(live||sense)?56000:26*16000;
+        int lo=((live||sense)?40000:21*16000),hi=((live||sense)?64000:27*16000);
         double peak=0,floor=1;
         for(int i=lo-16000;i<hi;i+=320){
             double v=framePower(i);peak=max(peak,v);floor=min(floor,v);
@@ -149,7 +149,7 @@ struct Job {
         overlap=longest==0;
         if(!overlap)return cut;
         double best=1e99;
-        for(int i=(live?40000:21*16000);i<=(live?64000:27*16000);i+=320){
+        for(int i=((live||sense)?40000:21*16000);i<=((live||sense)?64000:27*16000);i+=320){
             double energy=0;
             for(int j=i-1280;j<i+1280;j+=4)energy+=pcm[j]*pcm[j];
             if(energy<=best){best=energy;cut=i;}
@@ -349,7 +349,7 @@ struct Job {
         auto opt=whisper_context_default_params();opt.use_gpu=false;opt.flash_attn=false;
         unique_lock<mutex> lease(modelMutex);
         if(canceled)return 1;
-        sense=live&&strcmp(model,"sense-ja")==0;
+        sense=strcmp(model,"sense-ja")==0;
         if(sense){cached.reset();cachedPath.clear();}
         else if(!cached || cachedPath!=model){
             cached.reset();

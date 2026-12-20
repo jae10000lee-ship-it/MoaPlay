@@ -28,8 +28,11 @@ final class OnlineKey {
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
         c.updateAAD((provider+"/"+project).getBytes(UTF_8));
         openError="";
+        boolean batchEnabled=enabled(p,false);
+        boolean liveEnabled=enabled(p,true);
+        if(live)liveEnabled=true;else batchEnabled=true;
         p.edit().putString("onlineIV",Base64.encodeToString(c.getIV(),2)).putString("onlineSecret",Base64.encodeToString(c.doFinal(secret.getBytes(UTF_8)),2))
-            .putInt("provider19",provider).putString("project19",project).putBoolean("online19",true).putBoolean("batch192",!live).putBoolean("liveOnline192",live).apply();
+            .putInt("provider19",provider).putString("project19",project).putBoolean("online19",true).putBoolean("batch192",batchEnabled).putBoolean("liveOnline192",liveEnabled).apply();
     }
     static boolean enabled(SharedPreferences p,boolean live){
         return p.getBoolean("online19",false)&&p.getBoolean(live?"liveOnline192":"batch192",!live);

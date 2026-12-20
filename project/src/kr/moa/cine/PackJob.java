@@ -68,7 +68,7 @@ public final class PackJob extends JobService {
         if(!manual&&(prefs(c).getBoolean("packPaused",false)||waiting(c)))return;
         if(manual)prefs(c).edit().remove("packPrev").remove("packLast").remove("packStops").putBoolean("packPaused",false).apply();
         if(JaKoPack.running)return;
-        enqueue(c,mobile,0);
+        enqueue(c,manual||mobile,0);
     }
     static synchronized void enqueue(Context c,boolean mobile,long latency){
         revision++;mobileAllowed=mobile;retrying=latency>0;

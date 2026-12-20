@@ -3,6 +3,7 @@ interface TextTranslator extends AutoCloseable {
     String translate(String language,String sentence) throws Exception;
     default String translate(String lang,String text,String context)throws Exception{return translate(lang,text);}
     default int capacity(){return 1;}
+    default String providerName(){return "";}
     default String problem(){return reason();}
     String RULE="Keep [1], [2], etc. exactly once each, one translation per line in input order. ";
     static String frame(java.util.List<String> texts){

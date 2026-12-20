@@ -1,7 +1,7 @@
 package kr.moa.cine;
 import java.util.*;
 final class Prompts {
-    static String style(int s){return s==0?"":"The translation style must strictly conform to ["+(s==1?"해요체":"반말")+"].\n";}
+    static String style(int s){return s==0?"Match the register of each speaker. Use natural Korean 해요체 for polite Japanese です/ます and 반말 for casual speech. Keep it consistent across turns by the same speaker. Avoid literal phrasing and adding subjects. ":"The translation style must strictly conform to ["+(s==1?"해요체":"반말")+"].\n";}
     static String terms(String t,Map<String,String> dict){
         StringBuilder b=new StringBuilder();
         for(Map.Entry<String,String> e:dict.entrySet()){

@@ -19,6 +19,12 @@ final class Japanese {
         return LOOP.matcher(t).replaceAll("$1");
     }
     // Normalize a standalone elongated acknowledgement, never a question or a longer word.
+    static String sense(String raw){
+        String key=raw.replaceAll("[ 、,。.…]+","");
+        // Keep short replies and questions. Only suppress isolated hesitation sounds.
+        if(key.matches("(?:えーと|えっと|あのー|うーん|んー|[ぁぅぇー]{3,}|[あえう]ー{2,})"))return "";
+        return raw;
+    }
     static String clean(String raw){
         String s=raw.trim();
         for(int i=0;i<2;i++){

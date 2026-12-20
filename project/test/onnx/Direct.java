@@ -12,6 +12,8 @@ public final class Direct extends Engine {
     final Speech speech=new Speech();
     final CaptionTranslator tr;
     final JaKoOnnxTranslator onnx;
+    SenseVoice sense;
+    byte[] samples(float[] pcm){return sense.recognize(pcm);}
     int count,lines;
     long started,first=-1;
     long end;
@@ -58,10 +60,11 @@ public final class Direct extends Engine {
         JaKoOnnxTranslator.preload(new File(args[0])).get(30,java.util.concurrent.TimeUnit.SECONDS);
         Direct test=new Direct(new File(args[0]),live);
         try{
+            if(args.length==4)test.sense=new SenseVoice(new File(args[3]));
             test.started=System.nanoTime();
-            int rc=test.transcribe(0,args[1],live?"live/ja":"ja",0,0,args[2].equals("preview")?60000:0,false,()->test.tr.sentences.pending==null?0:test.tr.latest);
+            int rc=test.transcribe(0,test.sense!=null?"sense-ja":args[1],live?"live/ja":"ja",0,0,args[2].equals("preview")?60000:0,false,()->test.tr.sentences.pending==null?0:test.tr.latest);
             if(rc!=0||test.count==0||test.tr.originals!=0||test.tr.sentences.pending!=null)throw new AssertionError(rc);
             System.out.println("PASS "+args[2]+" count="+test.count+" direct="+test.tr.directCount+" phrases="+test.tr.phraseCount+" lines="+test.lines+" firstMs="+test.first+" totalMs="+((System.nanoTime()-test.started)/1000000));
-        }finally{test.tr.close();}
+        }finally{test.tr.close();if(test.sense!=null)test.sense.close();}
     }
 }

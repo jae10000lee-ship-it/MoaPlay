@@ -5,7 +5,7 @@ import java.io.*;
 import java.nio.*;
 import java.nio.file.Files;
 import java.util.*;
-import java.util.function.BooleanSupplier;
+
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 final class SenseVoice implements AutoCloseable {
@@ -19,13 +19,13 @@ final class SenseVoice implements AutoCloseable {
         return true;
     }
     static File dir(File root){return new File(root,"sense-ja-2365bae");}
-    static SenseVoice open(File root,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel,BooleanSupplier metered)throws Exception{
+    static SenseVoice open(File root,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel)throws Exception{
         File dir=dir(root);dir.mkdirs();
         if(!ready(dir)){
             if(dir.getUsableSpace()+new File(dir,files[0].name+".part").length()<260000000L)throw new IOException("space");
             long offset=0;
             for(JaKoPack.Asset a:files){
-                JaKoPack.fetch(a,dir,offset,status,cancel,239549735,"SenseVoice",metered);
+                JaKoPack.fetch(a,dir,offset,status,cancel,239549735,"SenseVoice");
                 offset+=a.bytes;
             }
         }
@@ -119,7 +119,7 @@ final class SenseVoice implements AutoCloseable {
                     if(best!=prev&&best>2&&best<tokens.length&&!tokens[best].startsWith("<|"))text.append(tokens[best]);
                     prev=best;
                 }
-                return text.toString().replace('▁',' ').trim().getBytes(UTF_8);
+                return Japanese.sense(text.toString().replace('▁',' ').trim()).getBytes(UTF_8);
             }
         }catch(OrtException e){throw new IllegalStateException(e);}
     }

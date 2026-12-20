@@ -14,8 +14,11 @@ run_java(){ java -Djava.library.path=build/host -cp "$CL" "kr.moa.cine.$@"; }
 pack=${1:-build/onnx-qa/pack}
 if [[ ! -f "$pack/ready" ]];then run_java Install "$pack";fi
 shift || true
-if [[ -n "${SENSE_DIR:-}" ]];then run_java SenseTest "$SENSE_DIR" < project/assets/japanese.mp4;fi
+if [[ -n "${SENSE_DIR:-}" ]];then for mode in "" batch;do run_java SenseTest "$SENSE_DIR" $mode < project/assets/japanese.mp4;done;fi
 run_java Faults "$pack"
+if [[ -n "${SENSE_DIR:-}" ]];then
+    run_java Direct "$pack" sense-ja sense-batch "$SENSE_DIR" < project/assets/japanese.mp4
+fi
 if [[ -n "${HY_DIR:-}" ]];then
     bash project/llama.sh host
     run_java HyTest "$HY_DIR"

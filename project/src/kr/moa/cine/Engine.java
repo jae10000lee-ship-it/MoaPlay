@@ -23,7 +23,9 @@ abstract class Engine {
         Future<?> pending;
         Throwable failure;
         byte[] samples(float[] pcm){return sink.samples(pcm);}
-        Relay(Engine receiver){sink=receiver;}
+        final boolean combine;
+        long previous=-1,edge,totalMs;
+        Relay(Engine receiver,boolean batchSense){sink=receiver;combine=batchSense;}
         void join(){
             if(pending==null)return;
             boolean interrupted=false;
@@ -36,6 +38,15 @@ abstract class Engine {
         void onLanguage(String code){events.add(()->sink.onLanguage(code));}
         void onText(long a,long b,byte[] bytes){sink.draft(a,b,bytes);events.add(()->sink.onText(a,b,bytes));}
         void onProgress(long pos,long total){
+            if(combine){
+                if(previous<0)previous=pos;
+                edge=pos;totalMs=total;
+                if(pos-previous<24000&&!(total>0&&pos>=total))return;
+                previous=pos;
+            }
+            dispatch(pos,total);
+        }
+        void dispatch(long pos,long total){
             sink.preview(pos);
             join();
             if(failure!=null)throw new IllegalStateException(failure);
@@ -47,7 +58,10 @@ abstract class Engine {
             });
         }
         void finish(){
-            join();reader.shutdown();
+            try{
+                if(combine&&edge>previous)dispatch(edge,totalMs);
+                join();
+            }finally{reader.shutdown();}
             if(failure!=null)throw new IllegalStateException(failure);
         }
     }
@@ -57,7 +71,7 @@ abstract class Engine {
     boolean flushing;
     int transcribe(int fd,String model,String language,int track,long start,long end,boolean careful,java.util.function.LongSupplier flushAt){
         int rc;
-        Relay r=new Relay(this);
+        Relay r=new Relay(this,"sense-ja".equals(model)&&!language.startsWith("live/"));
         try{rc=r.analyze(fd,model,language,track,start,end,careful);}
         finally{r.finish();}
         long at=flushAt.getAsLong();

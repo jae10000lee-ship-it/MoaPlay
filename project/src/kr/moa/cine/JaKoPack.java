@@ -96,9 +96,6 @@ final class JaKoPack {
         fetch(a,dir,offset,status,cancel,TOTAL,"일본어 번역 모델 준비");
     }
     static void fetch(Asset a,File dir,long offset,Status status,Cancel cancel,long total,String label)throws Exception{
-        fetch(a,dir,offset,status,cancel,total,label,()->false);
-    }
-    static void fetch(Asset a,File dir,long offset,Status status,Cancel cancel,long total,String label,java.util.function.BooleanSupplier metered)throws Exception{
         File dest=new File(dir,a.name),tmp=new File(dir,a.name+".part");
         if(valid(a,dest,cancel))return;
         if(dest.exists())dest.delete();
@@ -110,7 +107,6 @@ final class JaKoPack {
             HttpURLConnection conn=null;
             try{
                 if(pos<a.bytes){
-                    if(metered.getAsBoolean())throw new Permanent("metered");
                     conn=(HttpURLConnection)new URL(a.url).openConnection();
                     conn.setReadTimeout(25000);conn.setConnectTimeout(12000);
                     conn.setRequestProperty("Accept-Encoding","identity");
@@ -127,7 +123,6 @@ final class JaKoPack {
                         while((n=in.read(buf))!=-1){
                             check(cancel);
                             if(pos>=nextCheck){
-                                if(metered.getAsBoolean())throw new Permanent("metered");
                                 nextCheck=pos+1048576;
                             }
                             if((pos+=n)>a.bytes)throw new IOException("oversize");
