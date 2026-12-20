@@ -22,6 +22,12 @@ final class CaptionTranslator implements AutoCloseable {
     CaptionTranslator(String target,Status status,Cancel cancel,TextTranslator primary,TextTranslator backup){
         this.target=target;this.status=status;this.cancel=cancel;this.primary=primary;this.backup=backup;
     }
+    SubtitleTimeline.Memory memory;
+    String known(String text){
+        String s=JaKoPhrases.lookup(text,personal,false);
+        if(s==null&&memory!=null)s=SubtitleTimeline.shortLine(text);
+        return s==null&&memory!=null?memory.recall(text):s;
+    }
     TextTranslator online,llm;
     int onlineCount,llmCount;
     java.util.function.BooleanSupplier record=()->false;
@@ -58,7 +64,7 @@ final class CaptionTranslator implements AutoCloseable {
             for(int j=cursor;j<windowGroups.size()&&keys.size()<tr.capacity();j++){
                 Sentences.Group next=windowGroups.get(j);
                 if(!"ja".equals(next.lang)||!keys.isEmpty()&&next.a-keys.get(keys.size()-1).b>2500)break;
-                if(JaKoPhrases.lookup(next.text,personal,false)!=null)continue;
+                if(known(next.text)!=null)continue;
                 String s=Japanese.translationInput(next.text);
                 if(s.isEmpty())continue;
                 if(tr==llm&&online!=null&&j!=cursor){
@@ -132,7 +138,7 @@ final class CaptionTranslator implements AutoCloseable {
             long start=System.nanoTime();
             StringBuilder trace=new StringBuilder();
             String input=pair?Japanese.translationInput(g.text):g.text;
-            String text=pair?JaKoPhrases.lookup(g.text,personal,false):null;
+            String text=pair?known(g.text):null;
             String used="original";
             if(input.isEmpty()){text=null;trace.append("filler");engine="원문 유지";}
             else if(pair&&text==null&&(text=attempt(online,"online",input,g,trace))!=null){onlineCount++;used="online";engine="온라인";}
@@ -159,6 +165,10 @@ final class CaptionTranslator implements AutoCloseable {
             if(text==null)originals+=g.parts.size();
             int before=rows.size();
             g.emit(rows,text);
+            if(pair&&memory!=null&&text!=null){
+                boolean gem="online".equals(used)&&online instanceof OnlineTranslator&&((OnlineTranslator)online).gemUsed();
+                memory.retain(g.a,g.b,g.text,text,gem?"Gemini":used,gem?2:1);
+            }
             if(pair&&text!=null&&rows.size()>before){
                 Cue c=rows.get(before);
                 rows.set(before,new Cue(c.a,c.b,c.text,g.text));

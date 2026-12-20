@@ -36,18 +36,25 @@ final class Live {
         directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
     }
     synchronized void pace(long pos){
-        while(!canceled && Lookahead.full(pos,clock))try{wait(400);}catch(InterruptedException ex){stop();}
+        while(!retired&&!canceled && Lookahead.full(pos,clock))try{wait(400);}catch(InterruptedException ex){stop();}
     }
     volatile boolean audioMode;
     int cloudCount;
     String fallbackWarning="";
-    long resume;
+    long resume,length;
+    int track;boolean pair;
+    volatile boolean retired;
+    SegmentCache cache;
+    synchronized void retire(){retired=true;if(inside)Engine.interruptLive(true);notifyAll();}
+    long covered;
+    void cover(long end){if(cache!=null&&!canceled){cache.cover(covered,end,length);covered=end;}}
+
     static boolean audioEnabled(android.content.SharedPreferences p,String lang,String target){
         return "ja".equals(lang)&&"ko".equals(target)&&OnlineKey.enabled(p,true)
             &&(p.getInt("provider19",-1)==3||OnlineKey.dual(p,true))&&p.getBoolean("liveGenAi194",false);
     }
     synchronized boolean enter(){
-        if(canceled)return false;
+        if(canceled||retired)return false;
         Engine.interruptLive(false);inside=true;return true;
     }
     // Serialized on Live.queue. Decode only the failed PCM block, never reopen or seek the movie.
@@ -102,13 +109,18 @@ final class Live {
         try{terms=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
         try(OnlineTranslator client=OnlineKey.open(settings,()->canceled||!audioEnabled(settings,"ja","ko"),terms,true,3)){
             if(client==null||client.provider!=3){fallbackWarning="Gemini 키 확인 필요";return -1;}
-            client.bind(id(uri.toString()),from);
+            client.bind(SegmentCache.key(app,uri),resume);
             audioMode=true;
             phase="Gemini 음성 직접 번역";
             try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri);LocalFallback fallback=new LocalFallback(app,selected,client)){
-                GeminiStream stream=new GeminiStream(client,from,(rows,edge)->{
+                GeminiStream stream=new GeminiStream(client,resume,(rows,edge)->{
                     if(canceled)return;
                     client.advance(edge);
+                    if(cache!=null){
+                        boolean ok="ok".equals(client.reason());
+                        for(Cue c:rows)cache.retain(c.a,c.b,c.source,c.text,ok?"Gemini":"local",ok?2:1);
+                        if(ok||!rows.isEmpty())cover(edge);else covered=edge;
+                    }
                     if("ok".equals(client.reason())){
                         if(!rows.isEmpty())onlineCount=++cloudCount+(fallback.translator==null?0:fallback.translator.onlineCount);
                         phase="Gemini 음성 직접 번역";usage=client.modelUsed;
@@ -116,7 +128,7 @@ final class Live {
                     }
                     ui.post(()->{if(!canceled)listener.publish(this,rows,edge);});
                     synchronized(this){
-                        while(!canceled&&!client.cancel.stopped()&&Lookahead.full(edge,clock))
+                        while(!retired&&!canceled&&!client.cancel.stopped()&&Lookahead.full(edge,clock))
                             try{wait(250);}catch(InterruptedException e){stop();}
                     }
                 });
@@ -128,7 +140,7 @@ final class Live {
                     return fallback.segment(pcm,a,b);
                 };
                 if(!enter())return 1;
-                return stream.analyze(fd.getFd(),"gemini-ja","live/ja",track,from,0,false);
+                return stream.analyze(fd.getFd(),"gemini-ja","live/ja",track,resume,0,false);
             }
         }
     }
@@ -140,6 +152,18 @@ final class Live {
             if(canceled)return;
             int rc=7;
             Context app=context.getApplicationContext();
+            if(pair){
+                try{
+                    cache=SegmentCache.get(app,uri,track);
+                    app.getSharedPreferences("moa",0).edit().putInt(cache.media+".track",track).apply();
+                    ArrayList<Cue> cached=cache.range(0,Long.MAX_VALUE);
+                    List<long[]> gaps=cache.coverage(from,length>from?length:Long.MAX_VALUE);
+                    resume=gaps.isEmpty()?length:gaps.get(0)[0];
+                    ui.post(()->listener.publish(this,cached,resume));
+                    if(gaps.isEmpty()){ui.post(()->listener.complete(this,0));return;}
+                }catch(RuntimeException ignored){cache=null;}
+            }
+            covered=resume;
             boolean audioBackup=audioMode;
             if(audioMode){
                 try{rc=audio(app,uri,track,selected,listener);}
@@ -159,7 +183,7 @@ final class Live {
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);
                 SenseVoice sense=model==3?SenseVoice.open(app.getNoBackupFilesDir(),msg->phase=msg,()->canceled):null;
                 CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled,audioBackup)){
-                tr.video(id(uri.toString()),from);
+                tr.video(SegmentCache.key(app,uri),resume);tr.memory=cache;
                 String path=sense!=null?"sense-ja":(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();
                 phase="인식 중";
                 tr.partial=(out,edge)->{
@@ -194,9 +218,9 @@ final class Live {
                         speech.add(chunk,src,a,b,text);
                     }
                     void onProgress(long t,long total){
-                        if(canceled||t<=from)return;
+                        if(canceled||retired||t<=resume)return;
                         ArrayList<Cue> out=chunk;chunk=new ArrayList<>();
-                        long ready=tr.window(out,src,t,flushing||total>0&&t>=total-25);if(canceled)return;updateCounts(tr);phase="인식 중";
+                        long ready=tr.window(out,src,t,flushing||total>0&&t>=total-25);if(canceled)return;cover(ready);updateCounts(tr);phase="인식 중";
                         if(ready<=from&&out.isEmpty())return;
                         ui.post(()->{if(!canceled)listener.publish(Live.this,out,ready);});
                         pace(ready);
