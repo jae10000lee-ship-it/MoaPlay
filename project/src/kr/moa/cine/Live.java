@@ -54,7 +54,7 @@ final class Live {
 
     static boolean audioEnabled(android.content.SharedPreferences p,String lang,String target){
         return "ja".equals(lang)&&"ko".equals(target)&&OnlineKey.enabled(p,true)
-            &&(p.getInt("provider19",-1)==3||OnlineKey.dual(p,true))&&p.getBoolean("liveGenAi194",false);
+            &&(OnlineKey.primary(p,true)==3||OnlineKey.dual(p,true))&&p.getBoolean("voice198",false);
     }
     synchronized boolean enter(){
         if(canceled||retired)return false;

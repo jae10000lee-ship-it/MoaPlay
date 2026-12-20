@@ -8,6 +8,15 @@ import static kr.moa.cine.RoutingTest.*;
 
 public class OrderTest {
     public static void main(String[] args)throws Exception{
+        for(int i=0;i<5;i++){
+            SharedPreferences m=new SharedPreferences();
+            m.edit().putBoolean("online19",i!=3).putBoolean("liveOnline192",true).putBoolean("liveGenAi194",i==0)
+                .putInt("provider19",3).putBoolean("dualLive196",i==1||i==2).putInt("dualLiveOrder197",i==1?1:0).apply();
+            OnlineKey.upgrade(m);m.edit().putBoolean("ok198.voice.true",true).apply();
+            OnlineKey.save(m,1,"fake:fx","",true);OnlineKey.upgrade(m);
+            check(m.getString("liveMode198","").equals(new String[]{"voice","auto","fast","offline","auto"}[i]));
+            check(m.getBoolean("ok198.voice.true",false)&&m.getBoolean("liveGenAi194",false)==(i==0));
+        }
         SharedPreferences p=new SharedPreferences();
         OnlineKey.save(p,1,"fake:fx","",true);
         p.edit().putInt("dualLiveOrder197",1).apply();

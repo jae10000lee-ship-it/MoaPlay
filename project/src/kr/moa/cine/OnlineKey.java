@@ -24,12 +24,33 @@ final class OnlineKey {
     static String model(SharedPreferences p,boolean live){return p.getString(modelKey(live),"");}
     static boolean has(SharedPreferences p,int n){return p.contains("onlineSecret"+n);}
     static boolean dual(SharedPreferences p,boolean live){
-        return p.getBoolean(live?"dualLive196":"dualBatch196",false)&&has(p,1)&&has(p,3);
+        return p.getBoolean(live?"dualText198":"dualJob198",p.getBoolean(live?"dualLive196":"dualBatch196",false))&&has(p,1)&&has(p,3);
     }
-    static int order(SharedPreferences p){return p.getInt("dualLiveOrder197",0)==1?1:0;}
-    static int primary(SharedPreferences p,boolean live){return dual(p,live)?(live&&order(p)==0?1:3):p.getInt("provider19",0);}
+    static int order(SharedPreferences p){return p.getInt("order198",p.getInt("dualLiveOrder197",0))==1?1:0;}
+    static void upgrade(SharedPreferences p){
+        if(p.contains("liveMode198"))return;
+        boolean active=enabled(p,true),both=p.getBoolean("dualLive196",false);
+        int provider=p.getInt("provider19",0);
+        String mode=!active?"offline":p.getBoolean("liveGenAi194",false)?"voice":both?order(p)==1?"auto":"fast":provider==3?"auto":provider==1?"fast":"other";
+        p.edit().putString("liveMode198",mode).putInt("liveService198",provider).putInt("batchService198",provider)
+            .putBoolean("dualText198",active&&both).putBoolean("textLive198",active)
+            .putBoolean("voice198",mode.equals("voice")).putBoolean("dualJob198",p.getBoolean("dualBatch196",false))
+            .putBoolean("job198",enabled(p,false)).putInt("order198",order(p)).apply();
+    }
+    static int primary(SharedPreferences p,boolean live){
+        if(dual(p,live))return live&&order(p)==0?1:3;
+        return p.getInt(live?"liveService198":"batchService198",p.getInt("provider19",0));
+    }
+    static void removeKey(SharedPreferences p,int n){
+        SharedPreferences.Editor e=p.edit().remove("onlineSecret"+n).remove("onlineIV"+n).remove("project19."+n);
+        if(primary(p,true)==n)e.putString("liveMode198","offline").putBoolean("textLive198",false).putBoolean("voice198",false);
+        if(primary(p,false)==n)e.putBoolean("job198",false);
+        if(n==3||n==1)e.putBoolean("dualText198",false).putBoolean("dualJob198",false);
+        if(n==1){e.remove("deeplHost");for(String key:p.getAll().keySet())if(key.startsWith("deepUsage"))e.remove(key);}
+        e.apply();drop(alias(n));
+    }
     static String revision(SharedPreferences p){
-        return p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p);
+        return p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
     }
     static void drop(String alias){
         try{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);s.deleteEntry(alias);}catch(Exception ignored){}
@@ -75,11 +96,10 @@ final class OnlineKey {
             e.putString(modelKey(live),id).remove("geminiBlockedUntil");
             for(boolean l:new boolean[]{true,false})e.remove(scope("gemModel",l)).remove(scope("gemModelCode",l));
         }
-        if(n==1)e.remove("deeplHost");
+        if(n==1)e.remove("deeplHost").remove("deepAlert198");
         if(n==1)for(String k:p.getAll().keySet())if(k.startsWith("deepUsage"))e.remove(k);
-        e.putInt("provider19",n).putBoolean("online19",true)
-            .putBoolean("batch192",!live||enabled(p,false)).putBoolean("liveOnline192",live||enabled(p,true))
-            .remove("dualLive196").remove("dualBatch196").remove("liveGenAi194").apply();
+        if(!p.contains("liveMode198"))e.putInt("provider19",n).putBoolean("batch192",!live||enabled(p,false)).putBoolean("liveOnline192",live||enabled(p,true));
+        e.putBoolean("online19",true).apply();
         openError="";
     }
     static synchronized void changeModel(SharedPreferences p,String id,boolean live){
@@ -87,11 +107,11 @@ final class OnlineKey {
         p.edit().putString(modelKey(live),id).remove(scope("gemModel",live)).remove(scope("gemModelCode",live)).apply();
     }
     static boolean enabled(SharedPreferences p,boolean live){
-        return p.getBoolean("online19",false)&&p.getBoolean(live?"liveOnline192":"batch192",!live);
+        return p.getBoolean("online19",false)&&p.getBoolean(live?"textLive198":"job198",p.getBoolean(live?"liveOnline192":"batch192",!live));
     }
     static OnlineTranslator audioBackup(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> terms){
         if(!dual(p,true)||!enabled(p,true))return null;
-        return open(p,()->cancel.stopped()||!enabled(p,true)||!dual(p,true)||!p.getBoolean("liveGenAi194",false),terms,true,1);
+        return open(p,()->cancel.stopped()||!enabled(p,true)||!dual(p,true)||!p.getBoolean("voice198",p.getBoolean("liveGenAi194",false)),terms,true,1);
     }
     static synchronized OnlineTranslator route(SharedPreferences p,boolean live,CaptionTranslator.Cancel cancel,Map<String,String> dict){
         int first=primary(p,live);
