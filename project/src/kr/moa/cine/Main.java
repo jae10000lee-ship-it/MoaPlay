@@ -513,7 +513,7 @@ public final class Main extends Ui implements Live.Listener {
         });
     }
     String dualNotice(int order){
-        return (order==1?"Gemini 결과가 재생 3.5초 전까지 없거나 오류가 나면 DeepL에 해당 문장을 전송. 서버·설정 오류와 한도 초과, 일시 차단도 포함합니다.":
+        return (order==1?"Gemini 결과가 재생 1.5초 전까지 없거나 오류가 나면 DeepL에 해당 문장을 전송. 서버·설정 오류와 한도 초과, 일시 차단도 포함합니다.":
             "실시간 텍스트를 DeepL에 보냅니다. 실패하거나 잔량이 5% 미만이면 Gemini에 보냅니다.")+
             " 음성 직접 번역을 별도로 켜면 Gemini가 먼저 처리합니다. 실패 구간은 기기에서 인식한 텍스트만 DeepL로 보냅니다.";
     }
@@ -822,6 +822,7 @@ public final class Main extends Ui implements Live.Listener {
         }
     }
     void closePlayer(){
+        h.removeCallbacks(hideChip);movingChip=false;indicator.touched=indicator.errorUntil=0;indicator.error="";
         playerBack(false);
         requestSerial++;
         if(live!=null){live.stop();live=null;}
@@ -1106,8 +1107,8 @@ public final class Main extends Ui implements Live.Listener {
         tap(lock,box(0xb0212130,24),24,this::unlock);margins(lock,16,0,0,0);
         seekInfo=layer(stage,txt("",16,FG,true),WRAP_CONTENT,WRAP_CONTENT,CENTER);pad(seekInfo,17,11,11);
         seekInfo.setBackground(box(0xe01d2131,15));seekInfo.setVisibility(View.GONE);
-        chip198=layer(stage,txt("",12,MINT,true),WRAP_CONTENT,WRAP_CONTENT,BOTTOM|START);
-        chip198.setBackground(box(0xd0122329,12));pad(chip198,10,6,6);margins(chip198,10,0,10,88);
+        chip198=layer(stage,txt("",12,MINT,true),WRAP_CONTENT,WRAP_CONTENT,TOP|LEFT);
+        chip198.setBackground(box(0xd0122329,12));pad(chip198,10,6,6);setupChip();
         chip198.setVisibility(View.GONE);chip198.setOnClickListener(v->status198());
         previewBadge=layer(stage,txt("미리보기 · 저장 안 함",12,MINT,true),WRAP_CONTENT,WRAP_CONTENT,TOP|START);
         margins(previewBadge,12,50,0,0);pad(previewBadge,9,4,4);previewBadge.setBackground(box(0xdc101622,8));previewBadge.setVisibility(View.GONE);
@@ -1160,6 +1161,7 @@ public final class Main extends Ui implements Live.Listener {
             }
         });
         public boolean onTouch(View v,MotionEvent e){
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN&&live!=null&&!locked)pulseChip();
             gestures.onTouchEvent(e);if(locked)return true;
             float dx=e.getX()-x0,dy=y0-e.getY();
             switch(e.getActionMasked()){
@@ -1667,13 +1669,17 @@ public final class Main extends Ui implements Live.Listener {
             if(!live.warning.isEmpty())detail=live.warning.trim().replaceFirst("^· ","");
         }
         if(chip198!=null){
-            chip198.setVisibility(live==null?View.GONE:View.VISIBLE);
+            String problem=live==null?"":live.failed?"인식 중단":live.error199;
+            long now199=SystemClock.uptimeMillis();
+            long old=indicator.errorUntil;indicator.observe(now199,problem);
+            if(old!=indicator.errorUntil){h.removeCallbacks(hideChip);h.postDelayed(hideChip,3001);}
+            drawChip();
             if(live!=null){
                 String mode=prefs.getString("liveMode198","offline");
                 String label198=live.warning.contains("오늘 한도")?live.warning:live.warning.contains("DeepL 대신")?"DeepL 대신 번역 중":
                     live.warning.contains("DeepL")&&mode.equals("voice")?"기기 인식 + DeepL":mode.equals("offline")?"기기 번역":
                     Math.max(0,(live.until-position)/1000)+"초 미리 준비 · "+(mode.equals("fast")?"DeepL":"AI");
-                chip198.setText("● "+label198);
+                chip198.setText("● "+(problem.isEmpty()?label198:problem));
             }
         }
         if("1".equals(prefs.getString("deepAlert198",""))){prefs.edit().putString("deepAlert198","2").apply();toast("DeepL 남은 글자 수가 5만 자 미만입니다.");}
@@ -1682,6 +1688,81 @@ public final class Main extends Ui implements Live.Listener {
         liveLabel.setTextColor(live==null?FG:MINT);
     }
     TextView chip198;
+    final Indicator indicator=new Indicator();
+    boolean movingChip;
+    final Runnable hideChip=()->{if(chip198!=null&&live!=null)drawChip();};
+    void drawChip(){
+        int mode=prefs.getInt("status199",0),alpha=prefs.getInt("opacity199",92);
+        boolean show=live!=null&&alpha>0&&(movingChip||indicator.show(mode,SystemClock.uptimeMillis()));
+        chip198.setAlpha(alpha/100f);chip198.setVisibility(show?View.VISIBLE:View.GONE);
+    }
+    void pulseChip(){
+        indicator.touch(SystemClock.uptimeMillis());drawChip();
+        h.removeCallbacks(hideChip);h.postDelayed(hideChip,3001);
+    }
+    void placeChip(){
+        if(chip198==null||stage==null||movingChip)return;
+        int corner=prefs.getInt("corner199",2);
+        float x=prefs.getFloat("chipX199",corner%2),y=prefs.getFloat("chipY199",corner<2?0:1);
+        int w=stage.getWidth()-chip198.getWidth(),height=stage.getHeight()-chip198.getHeight();
+        int top=Math.min(d(58),Math.max(0,height/4)),bottom=Math.min(d(88),Math.max(0,height/3));
+        chip198.setX(Math.max(0,d(10)+x*Math.max(0,w-d(20))));
+        chip198.setY(prefs.contains("chipY199")?y*Math.max(0,height):top+y*Math.max(0,height-top-bottom));
+    }
+    void setupChip(){
+        chip198.setSingleLine();chip198.setEllipsize(TextUtils.TruncateAt.END);
+        chip198.setMaxWidth(d(290));
+        chip198.addOnLayoutChangeListener((v,a,b,c,e,f,g,i,j)->placeChip());
+        stage.addOnLayoutChangeListener((v,a,b,c,e,f,g,i,j)->{
+            if(v==stage){chip198.setMaxWidth(Math.max(1,Math.min(d(290),c-a-d(20))));placeChip();}
+        });
+        chip198.setOnTouchListener(new View.OnTouchListener(){
+            float sx,sy,x,y;
+            public boolean onTouch(View v,MotionEvent e){
+                float dx=e.getRawX()-sx,dy=e.getRawY()-sy;
+                switch(e.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN:
+                        sx=e.getRawX();sy=e.getRawY();x=v.getX();y=v.getY();movingChip=true;drag=false;break;
+                    case MotionEvent.ACTION_MOVE:
+                        if(!drag&&Math.hypot(dx,dy)<ViewConfiguration.get(Main.this).getScaledTouchSlop())break;
+                        drag=true;v.setX(Math.max(d(10),Math.min(stage.getWidth()-v.getWidth()-d(10),x+dx)));
+                        v.setY(Math.max(0,Math.min(stage.getHeight()-v.getHeight(),y+dy)));break;
+                    case MotionEvent.ACTION_UP:
+                        movingChip=false;
+                        if(drag)prefs.edit().putFloat("chipX199",(v.getX()-d(10))/Math.max(1,stage.getWidth()-v.getWidth()-d(20)))
+                            .putFloat("chipY199",v.getY()/Math.max(1,stage.getHeight()-v.getHeight())).apply();
+                        else v.performClick();
+                        pulseChip();break;
+                    case MotionEvent.ACTION_CANCEL:movingChip=false;placeChip();drawChip();break;
+                }
+                return true;
+            }
+            boolean drag;
+        });
+    }
+    void chipSettings(){
+        Sheet s=new Sheet("화면 안내 표시");
+        s.desc("자동은 영상을 터치하거나 새 오류가 생길 때 3초간 표시합니다. 자막은 그대로 보입니다.");
+        int[] mode={prefs.getInt("status199",0)},corner={prefs.contains("chipX199")?-1:prefs.getInt("corner199",2)};
+        choices(put(s.body,row(),MATCH_PARENT,46),new String[]{"자동","항상 표시","오류만","숨김"},mode,()->{
+            prefs.edit().putInt("status199",mode[0]).apply();if(chip198!=null)pulseChip();
+        });
+        s.desc("위치 · 재생 화면에서 안내를 직접 끌어 옮길 수도 있습니다.");
+        choices(put(s.body,row(),MATCH_PARENT,46),new String[]{"왼쪽 위","오른쪽 위","왼쪽 아래","오른쪽 아래"},corner,()->{
+            prefs.edit().putInt("corner199",corner[0]).remove("chipX199").remove("chipY199").apply();placeChip();
+        });
+        SeekBar bar=new SeekBar(this);bar.setMax(100);bar.setProgress(prefs.getInt("opacity199",92));
+        TextView label=put(s.body,txt("불투명도 "+bar.getProgress()+"%",14,FG,false),MATCH_PARENT,40);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+            public void onProgressChanged(SeekBar b,int v,boolean user){
+                if(user){label.setText("불투명도 "+v+"%");prefs.edit().putInt("opacity199",v).apply();if(chip198!=null)pulseChip();}
+            }
+        });
+        put(s.body,bar,MATCH_PARENT,46);s.show();
+    }
+
     void selectService(boolean realtime,int n){
         android.content.SharedPreferences.Editor e=prefs.edit().putInt(realtime?"liveService198":"batchService198",n)
             .putBoolean(realtime?"textLive198":"job198",true).putBoolean(realtime?"dualText198":"dualJob198",false);
@@ -1743,6 +1824,9 @@ public final class Main extends Ui implements Live.Listener {
         sub.desc("미리 준비 시간 · 일시정지 또는 충전 중에는 영상 끝까지 준비할 수 있어요. 온라인 사용량이 늘 수 있습니다.");
         int[] lead={Math.max(0,Math.min(2,prefs.getInt("ahead198",90)/30-1))};
         choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"30초","60초","90초"},lead,()->prefs.edit().putInt("ahead198",(lead[0]+1)*30).apply());
+        int[] backup={prefs.getBoolean("protect199",false)?1:0};
+        sub.desc("자동 · 음성까지 AI 대체 번역\n기기만 선택하면 Gemini가 늦거나 실패해도 DeepL 크레딧을 쓰지 않습니다. 빠르게 모드에는 적용되지 않습니다.");
+        choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"동의한 DeepL 허용","기기만"},backup,()->prefs.edit().putBoolean("protect199",backup[0]==1).apply());
         sub.option("Gemini 실시간 모델",false,()->selectGemini(true));
         sub.option("Gemini 일괄 모델",false,()->selectGemini(false));
         sub.option("예산 상한 · 추정치",false,this::budget);
@@ -1758,8 +1842,11 @@ public final class Main extends Ui implements Live.Listener {
         if(live==null)return;
         Sheet s=new Sheet("실시간 자막 상세");
         s.desc(usage198());
+        if(!live.audioMode)s.desc("Gemini 확정 "+live.gemLines+"줄 · DeepL 지연 대체 "+live.lateLines+"줄 · 오류·한도 대체 "+live.errorLines+"줄");
+        if(!live.lastSwitch.isEmpty())s.desc("최근 대체 이유 · "+live.lastSwitch);
+        s.option("화면 안내 표시 · 위치",false,this::chipSettings);
         s.desc((live.audioMode?"Gemini 음성":liveModel==3?"SenseVoice":liveModel==1?"Small":liveModel==2?"Tiny":"Base")+" · "+live.phase);
-        s.desc("온라인 "+live.onlineCount+" · DeepL 초안 "+live.deepCount+" · ONNX "+live.directCount+" · ML Kit "+live.backupCount+" · 원문 "+live.originalCount);
+        s.desc("온라인 "+live.onlineCount+" · DeepL 사용 "+live.deepCount+" · ONNX "+live.directCount+" · ML Kit "+live.backupCount+" · 원문 "+live.originalCount);
         s.desc(live.warning.isEmpty()?"현재 오류 없음":live.warning);s.show();
     }
     void cards(Sheet sh,boolean realtime,int[] src,int[] dst,int[] model){
@@ -1802,7 +1889,7 @@ public final class Main extends Ui implements Live.Listener {
                     fast?"DeepL로 바로 번역 · 1시간 약 1.2만 자\n속도 ●●●   품질 ●●○":
                     voice?"인식이 어려울 때 Gemini가 직접 듣기 · 데이터 사용 많음\n속도 ●●○   품질 ●●●":
                     best?"Small / Kotoba + Gemini 장면 번역 · 모호한 구간 음성 확인":
-                    realtime?"AI가 미리 번역하고 늦으면 "+(OnlineKey.has(prefs,1)?"DeepL":"기기 번역")+"이 대신해요\n속도 ●●●   품질 ●●●":"기기 인식 + Gemini 장면 번역 · 60분 약 90~150회");
+                    realtime?"AI가 미리 번역하고 늦으면 "+(OnlineKey.has(prefs,1)&&!prefs.getBoolean("protect199",false)?"DeepL":"기기 번역")+"이 대신해요\n속도 ●●●   품질 ●●●":"기기 인식 + Gemini 장면 번역 · 60분 약 90~150회");
             });
         }
         TextView usage=put(sh.body,txt("",13,MINT,false),MATCH_PARENT,WRAP_CONTENT);watchSheet(sh,()->usage.setText(usage198()));
@@ -1824,6 +1911,8 @@ public final class Main extends Ui implements Live.Listener {
         boolean previousDirect=prefs.getBoolean("direct15",true);
         int[] src={liveLang},dst={liveTarget},quality={liveModel};
         boolean oldVoice=prefs.getBoolean("voice198",false);
+        sh.option("화면 안내 표시 · 위치",false,this::chipSettings);
+        if(live!=null)sh.option("번역 사용 내역 · 대체 이유",false,this::status198);
         cards(sh,true,src,dst,quality);
         int[] sync={waitSync?0:1};
         choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자막 맞춰 재생","바로 재생"},sync,()->{});

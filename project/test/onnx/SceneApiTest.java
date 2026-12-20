@@ -35,7 +35,7 @@ public class SceneApiTest {
             long start=8000+i*4500L,requestAt=Math.max(0,start-28000);
             boolean draft=DeadlineRouter.due(start,requestAt+wait);
             if(draft)deep++;
-            lag[i]=Math.max(0,(draft?start-3500+800:requestAt+wait)-start);
+            lag[i]=Math.max(0,(draft?start-1500+800:requestAt+wait)-start);
         }
         Arrays.sort(lag);check(lag[759]<=300&&(wait==30000?deep==800:deep<=80));
         System.out.println("SIMULATED lead up to 28s, DeepL latency 800ms, Gemini "+wait+"ms, drafts "+deep+" p95 "+lag[759]+"ms");

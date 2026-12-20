@@ -24,6 +24,7 @@ final class OnlineKey {
     static String model(SharedPreferences p,boolean live){return p.getString(modelKey(live),"");}
     static boolean has(SharedPreferences p,int n){return p.contains("onlineSecret"+n);}
     static boolean dual(SharedPreferences p,boolean live){
+        if(live&&p.getBoolean("protect199",false)&&("auto".equals(p.getString("liveMode198",""))||"voice".equals(p.getString("liveMode198",""))))return false;
         return p.getBoolean(live?"dualText198":"dualJob198",p.getBoolean(live?"dualLive196":"dualBatch196",false))&&has(p,1)&&has(p,3);
     }
     static int order(SharedPreferences p){return p.getInt("order198",p.getInt("dualLiveOrder197",0))==1?1:0;}
@@ -38,6 +39,7 @@ final class OnlineKey {
             .putBoolean("job198",enabled(p,false)).putInt("order198",order(p)).apply();
     }
     static int primary(SharedPreferences p,boolean live){
+        if(live&&p.getBoolean("protect199",false)&&("auto".equals(p.getString("liveMode198",""))||"voice".equals(p.getString("liveMode198",""))))return 3;
         if(dual(p,live))return live&&order(p)==0?1:3;
         return p.getInt(live?"liveService198":"batchService198",p.getInt("provider19",0));
     }
@@ -50,7 +52,7 @@ final class OnlineKey {
         e.apply();drop(alias(n));
     }
     static String revision(SharedPreferences p){
-        return p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
+        return p.getBoolean("protect199",false)+p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
     }
     static void drop(String alias){
         try{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);s.deleteEntry(alias);}catch(Exception ignored){}

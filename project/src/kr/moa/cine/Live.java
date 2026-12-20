@@ -19,7 +19,8 @@ final class Live {
     volatile boolean canceled,inside;
     volatile boolean japanese;
     volatile String usage="",warning="";
-    volatile int onlineCount;
+    volatile int onlineCount,lateLines,errorLines,gemLines;
+    volatile String lastSwitch="",error199="";
     final ArrayList<Cue> drafts=new ArrayList<>();
     volatile long clock;
     final long from;
@@ -33,6 +34,9 @@ final class Live {
     }
     synchronized void update(long t){clock=t;notifyAll();}
     void updateCounts(CaptionTranslator tr){
+        lateLines=tr.lateLines;errorLines=tr.errorLines;gemLines=tr.gemLines;
+        if(!tr.lastSwitch.isEmpty())lastSwitch=tr.lastSwitch;
+        error199=tr.issue();
         deepCount=tr.deepCount;directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
     }
     volatile boolean paused;
@@ -124,7 +128,7 @@ final class Live {
                     if("ok".equals(client.reason())){
                         if(!rows.isEmpty())onlineCount=++cloudCount+(fallback.translator==null?0:fallback.translator.onlineCount);
                         phase="Gemini 음성 직접 번역";usage=client.modelUsed;
-                        fallbackWarning="";warning=client.notice();
+                        fallbackWarning="";warning=client.notice();error199="";
                     }
                     ui.post(()->{if(!canceled)listener.publish(this,rows,edge);});
                     synchronized(this){
@@ -137,7 +141,8 @@ final class Live {
                     fallbackWarning=(OnlineTranslator.settingsError(client.reason())?"Gemini 설정 확인 필요":
                         client.disabled?"Gemini 음성 이용 불가":"Gemini 음성 일시 오류")+" → 기기 인식";
                     warning=fallbackWarning;
-                    return fallback.segment(pcm,a,b);
+                    ArrayList<Cue> local=fallback.segment(pcm,a,b);
+                    error199=fallbackWarning;lastSwitch=client.problem();return local;
                 };
                 if(!enter())return 1;
                 return stream.run(fd.getFd(),track,resume);
