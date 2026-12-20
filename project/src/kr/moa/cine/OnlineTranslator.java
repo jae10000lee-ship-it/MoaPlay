@@ -547,6 +547,20 @@ final class OnlineTranslator implements TextTranslator {
         }
         return result;
     }
+    JSONObject audioScene(JSONObject payload,byte[] aac){
+        if(blocked()||cancel.stopped()||aac.length==0)return null;
+        try{
+            JSONObject item=parts(payload.toString());
+            item.getJSONArray("parts").put(new JSONObject().put("inlineData",new JSONObject().put("mimeType","audio/aac")
+                .put("data",Base64.getEncoder().encodeToString(aac))));
+            String instruction=Prompts.scene()+Prompts.style(style)+Prompts.terms(payload.toString(),terms)
+                +" 각 id의 start와 end는 첨부 음성 기준 초다. 일본어 발화 원문 ja와 한국어 ko를 함께 반환해라. 대사가 없으면 두 값은 빈 문자열이다.";
+            JSONObject body=new JSONObject().put("contents",new JSONArray().put(item))
+                .put("systemInstruction",parts(instruction)).put("generationConfig",new JSONObject());
+            JSONObject out=new JSONObject(responseText(request("",key,body,20000)));
+            out.getJSONArray("lines");success();return out;
+        }catch(Exception e){failed(e);return null;}
+    }
     JSONObject sceneBatch(JSONObject payload){
         if(blocked()||cancel.stopped())return null;
         try{

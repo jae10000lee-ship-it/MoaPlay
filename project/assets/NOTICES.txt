@@ -1,15 +1,15 @@
-모아플레이 1.9.7
+모아플레이 1.9.8
 실시간 병행 모드에서는 선택한 순서에 따라 텍스트를 전송합니다. Gemini 음성 오류 구간도 병행 사용에 동의한 경우 기기 인식문과 문맥을 DeepL로 보냅니다. DeepL 일반 서버가 403을 반환하면 같은 요청을 무료 서버로 한 번 전송할 수 있습니다.
 동의한 모드에서만 Gemini와 DeepL을 병행합니다. DeepL에는 문장과 직전 최대 8줄의 문맥을 전송하고 한도를 조회합니다. 음성 직접 전송은 별도 동의한 Gemini에만 적용됩니다.
 비용은 추정값입니다. https://ai.google.dev/gemini-api/docs/pricing
 Gemini는 키에 허용된 모델 목록을 조회하고 자동 선택할 수 있습니다. HTTP 오류 시 요청을 다시 보낼 수 있으며 사용료가 발생할 수 있습니다.
 실시간과 일괄 생성은 각각 켜고 끌 수 있습니다. 저장한 인증 정보는 두 모드가 공유합니다.
-실시간은 별도 동의 시 한 문장씩, 일괄·미리보기는 동의 시 최대 12문장씩 전송합니다.
+Gemini는 장면별 대사와 앞뒤 문맥, 추정 화자, 인명 및 말투를 처리합니다. 자막과 장면 정보는 기기에 저장합니다.
 선택 다운로드 음성 모델 SenseVoiceSmall (Alibaba Group, FunAudioLLM) · INT8 ONNX 변환 csukuangfj / sherpa-onnx
 https://huggingface.co/FunAudioLLM/SenseVoiceSmall
 https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07
 https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
-온라인 번역은 기본 꺼짐입니다. 직접 동의한 경우 Google Cloud v2·v3에는 자막 문장만, DeepL에는 문장과 문맥, GPT·Gemini에는 문장·문맥·관련 용어·말투를 전송합니다. 실시간 Gemini 음성 직접 번역에 별도 동의한 경우에만 영상의 음성도 3.5~4초씩 전송합니다. 영상 화면, 파일명, URI는 보내지 않습니다.
+온라인 번역은 기본 꺼짐입니다. 직접 동의한 경우 Google Cloud v2·v3에는 자막 문장만, DeepL에는 문장과 문맥, GPT·Gemini에는 문장·문맥·관련 용어·말투를 전송합니다. 음성까지 AI 또는 최고 품질의 음성 재확인에 별도 동의한 경우 발화로 추정한 구간을 AAC로 압축해 Gemini에 보냅니다. 영상 화면, 파일명, URI는 보내지 않습니다.
 번역 진단 기록은 기본 꺼짐이며 켜면 실시간·전체·미리보기를 포함합니다.
 선택 다운로드 음성 모델 Kotoba-Whisper v2.0 Q5_0 (Kotoba Technologies, Apache-2.0)
 https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml/tree/e3a0cf6a62b95911703cfb97d819292e058f12c3

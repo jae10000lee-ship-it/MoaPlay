@@ -10,7 +10,7 @@ echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $D/json.
 bash project/morph.sh host
 CL=$D/ort.jar:$D/json.jar:$D
 python3 project/test/onnx/keys197.py
-java -m jdk.compiler/com.sun.tools.javac.Main -cp "$CL:tools/android-35/android.jar:$(echo build/ml/out/*.jar | tr ' ' ':')" -d "$D" project/src/kr/moa/cine/{Limits,DeadlineRouter,StoryState,SceneBuilder,SubtitleTimeline,Engine,Lookahead,CostMeter,OnlineTranslator,GeminiStream,SenseVoice,Prompts,LlamaPack,LlamaTranslator,DecodePolicy,TranslationLog,TextTranslator,JaKo*,CaptionTranslator,MlKitTranslator,Subs,Speech,Sentences,Japanese}.java build/onnx-qa/OnlineKey.java project/test/onnx/*.java
+java -m jdk.compiler/com.sun.tools.javac.Main -cp "$CL:tools/android-35/android.jar:$(echo build/ml/out/*.jar | tr ' ' ':')" -d "$D" project/src/kr/moa/cine/{Scenes,Limits,DeadlineRouter,StoryState,SceneBuilder,SubtitleTimeline,Engine,Lookahead,CostMeter,OnlineTranslator,GeminiStream,SenseVoice,Prompts,LlamaPack,LlamaTranslator,DecodePolicy,TranslationLog,TextTranslator,JaKo*,CaptionTranslator,MlKitTranslator,Subs,Speech,Sentences,Japanese}.java build/onnx-qa/OnlineKey.java project/test/onnx/*.java
 run_java(){ java -Djava.library.path=build/host -cp "$CL" "kr.moa.cine.$@"; }
 pack=${1:-build/onnx-qa/pack}
 if [[ "$pack" != quick && ! -f "$pack/ready" ]];then run_java Install "$pack";fi
@@ -21,6 +21,7 @@ run_java NetworkTest
 run_java RoutingTest
 run_java OrderTest
 run_java SceneApiTest
+run_java SceneFlow
 if [[ "$pack" == quick ]];then exit 0;fi
 python3 -c 'import wave,sys; f=wave.open(sys.argv[1],"wb"); f.setparams((1,2,16000,0,"NONE","")); f.writeframes(bytes(32000*40)); f.close()' "$D/silence.wav"
 run_java SilenceTest < "$D/silence.wav"

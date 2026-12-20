@@ -222,7 +222,7 @@ public final class CaptionService extends Service {
             Engine engine=new Engine(){
                 String names(){return scenes==null?"":scenes.story.prompt();}
                 boolean async(){return scenes!=null;}
-                long covered=w.from;
+                long covered=w.from,decoded=w.from;
                 byte[] samples(float[] pcm){return sense.recognize(pcm);}
                 long setup;
                 final Speech speech=new Speech();
@@ -240,6 +240,18 @@ public final class CaptionService extends Service {
                     if(w.stop)return;
                     if(t<=w.from){w.estimate.begin(SystemClock.elapsedRealtime(),t);return;}
                     boolean end=flushing||total>0&&t>=total-25||w.end>0&&t>=w.end-25;
+                    if(cache!=null&&t>decoded){
+                        if(cache.coverage(decoded,t).isEmpty()){
+                            chunk.clear();
+                            if(scenes!=null)chunk.addAll(cache.sources(decoded,t,false));
+                            else w.add(cache.range(decoded,t));
+                        }else if(scenes!=null){
+                            chunk.removeIf(c->cache.coverage(c.a,c.b).isEmpty());
+                            for(Cue c:cache.sources(decoded,t,false))if(cache.coverage(c.a,c.b).isEmpty())chunk.add(c);
+                            chunk.sort(java.util.Comparator.comparingLong(c->c.a));
+                        }
+                        decoded=t;
+                    }
                     t=scenes==null?tr.window(chunk,src,t,end):scenes.feed(chunk,t,total,end,pitch);
                     if(w.stop)return;
                     if(cache!=null){cache.cover(covered,t,total);covered=t;}
@@ -255,7 +267,32 @@ public final class CaptionService extends Service {
                     if(t>w.from || now-lastNotif>2200){lastNotif=now;try{nm.notify(ID,notice(w));}catch(Exception ignored){}}
                 }
             };
-            int rc=engine.transcribe(fd.getFd(),path,w.lang,w.track,w.from,w.end,w.careful,()->scenes!=null&&!scenes.builder.pending.isEmpty()?scenes.builder.pending.get(scenes.builder.pending.size()-1).b:tr.sentences.pending==null?0:tr.latest);
+            int rc=0;
+            if(cache!=null&&w.total>w.from&&cache.coverage(w.from,w.total).isEmpty()){
+                if(scenes==null||cache.sources(w.from,w.total,true).isEmpty())w.add(cache.range(w.from,w.total));
+                else{
+                    ArrayList<Cue> src=cache.sources(w.from,w.total,false);
+                    scenes.feed(src,w.total,w.total,true,0);w.add(src);
+                }
+                w.now=w.total;
+            }else rc=engine.transcribe(fd.getFd(),path,w.lang,w.track,w.from,w.end,w.careful,()->scenes!=null&&!scenes.builder.pending.isEmpty()?scenes.builder.pending.get(scenes.builder.pending.size()-1).b:tr.sentences.pending==null?0:tr.latest);
+            android.content.SharedPreferences pref=getSharedPreferences("moa",0);
+            if(rc==0&&!w.stop&&scenes!=null&&"best".equals(pref.getString("batchMode198",""))
+                    &&pref.getBoolean("ok198.best."+OnlineKey.dual(pref,false),false)&&!scenes.gem.cancel.stopped()){
+                ArrayList<Cue> review=cache.sources(w.from,w.end>0?w.end:Long.MAX_VALUE,true);
+                review.removeIf(c->c.b-c.a>20000||Japanese.translationInput(c.text).isEmpty());
+                if(!review.isEmpty()&&!scenes.gem.blocked())try(ParcelFileDescriptor again=openSource(this,w.uri)){
+                    w.message="기기 초안 음성 재확인 중";
+                    AudioScene pass=new AudioScene(scenes.gem,w.from,cache,(rows,edge)->{
+                        for(Cue row:rows)synchronized(w){
+                            w.lines.removeIf(old->old.a>=row.a&&old.a<row.b);
+                            ArrayList<Cue> one=new ArrayList<>();one.add(row);Speech.paginate(one);w.add(one);tr.onlineCount++;
+                        }
+                    });
+                    pass.review=review;
+                    pass.run(again.getFd(),w.track,w.from);
+                }catch(Exception ignored){w.message="기기 초안 유지";}
+            }
             if(w.stop)rc=1;
             if(rc==0 && w.count>0){
                 if(!w.preview()){

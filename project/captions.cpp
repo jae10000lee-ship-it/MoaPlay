@@ -123,20 +123,21 @@ struct Job {
     }
     // Energy VAD: 20 ms frames, adaptive noise floor, at least 200 ms of quiet.
     // If there is no pause, allow 500 ms of right context on the current window.
-    bool overlap=false,firstVoice=true,sense=false,gemini=false;
+    bool overlap=false,firstVoice=true,sense=false,scene=false,gemini=false;
     bool ja() const {return language=="ja";}
-    int readySamples() const {return gemini?56000:(live||sense)?40000:28*16000;}
+    int readySamples() const {return scene?160000:gemini?56000:(live||sense)?40000:28*16000;}
     int scanned=0,quiet=0;
     double peakPower=0;
     int split(bool final){
         if(live||sense){
             // Scan each decoded frame once, including the first window after a seek.
-            for(;scanned+320<=min(gemini?64000:72000,(int)pcm.size());scanned+=320){
+            for(;scanned+320<=min(scene?320000:gemini?64000:72000,(int)pcm.size());scanned+=320){
                 double v=framePower(scanned);
                 peakPower=max(peakPower,v);
                 quiet=v<max(4e-7,min(1e-5,peakPower*0.002))?quiet+320:0;
                 if(quiet>=3200&&scanned+320>=readySamples())return scanned+320;
             }
+            if(scene)return pcm.size()>=320000?320000:final?(int)pcm.size():0;
             if(gemini&&pcm.size()>=64000)return 64000;
             if(pcm.size()>=72000)return boundary();
         }else if(pcm.size()>=28*16000u)return boundary();
@@ -388,7 +389,8 @@ struct Job {
         }
         report(start);
         if(canceled)return 1;
-        gemini=live&&strcmp(model,"gemini-ja")==0;
+        scene=strcmp(model,"scene-aac")==0;
+        gemini=scene||(live&&strcmp(model,"gemini-ja")==0);
         sense=gemini||strcmp(model,"sense-ja")==0;
         unique_lock<mutex> lease(modelMutex,defer_lock);
         if(!sense){

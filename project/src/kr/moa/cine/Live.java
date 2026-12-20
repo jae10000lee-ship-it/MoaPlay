@@ -76,6 +76,7 @@ final class Live {
         void prepare()throws Exception{
             if(translator==null){
                 translator=CaptionService.translator(app,"ja","ko",true,msg->phase=msg,()->canceled,true);
+                translator.memory=cache;
                 if(translator.online instanceof OnlineTranslator)((OnlineTranslator)translator.online).meter=audioClient.meter;
             }
             if(path!=null||sense!=null)return;
@@ -116,14 +117,10 @@ final class Live {
             audioMode=true;
             phase="Gemini 음성 직접 번역";
             try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri);LocalFallback fallback=new LocalFallback(app,selected,client)){
-                GeminiStream stream=new GeminiStream(client,resume,(rows,edge)->{
+                if(cache==null)return -1;
+                AudioScene stream=new AudioScene(client,resume,cache,(rows,edge)->{
                     if(canceled)return;
                     client.advance(edge);
-                    if(cache!=null){
-                        boolean ok="ok".equals(client.reason());
-                        for(Cue c:rows)cache.retain(c.a,c.b,c.source,c.text,ok?"Gemini":"local",ok?2:1);
-                        if(ok||!rows.isEmpty())cover(edge);else covered=edge;
-                    }
                     if("ok".equals(client.reason())){
                         if(!rows.isEmpty())onlineCount=++cloudCount+(fallback.translator==null?0:fallback.translator.onlineCount);
                         phase="Gemini 음성 직접 번역";usage=client.modelUsed;
@@ -131,7 +128,7 @@ final class Live {
                     }
                     ui.post(()->{if(!canceled)listener.publish(this,rows,edge);});
                     synchronized(this){
-                        while(!retired&&!canceled&&!client.cancel.stopped()&&Lookahead.full(edge,clock))
+                        while(!retired&&!canceled&&!client.cancel.stopped()&&edge-clock>=60000)
                             try{wait(250);}catch(InterruptedException e){stop();}
                     }
                 });
@@ -143,7 +140,7 @@ final class Live {
                     return fallback.segment(pcm,a,b);
                 };
                 if(!enter())return 1;
-                return stream.analyze(fd.getFd(),"gemini-ja","live/ja",track,resume,0,false);
+                return stream.run(fd.getFd(),track,resume);
             }
         }
     }
@@ -230,6 +227,7 @@ final class Live {
                         if(canceled||retired||t<=resume)return;
                         ArrayList<Cue> out=chunk;chunk=new ArrayList<>();
                         boolean end=flushing||total>0&&t>=total-25;
+                        if(cache!=null)out.removeIf(c->cache.coverage(c.a,c.b).isEmpty());
                         long ready=scenes==null?tr.window(out,src,t,end):scenes.feed(out,t,total,end,pitch);if(canceled)return;cover(ready);updateCounts(tr);phase="인식 중";
                         if(ready<=from&&out.isEmpty())return;
                         ui.post(()->{if(!canceled)listener.publish(Live.this,out,ready);});

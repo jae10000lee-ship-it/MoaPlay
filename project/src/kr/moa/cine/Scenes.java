@@ -38,7 +38,14 @@ final class Scenes {
         Speech.paginate(rows);return builder.edge;
     }
     void translate(SceneBuilder.Scene s,ArrayList<Cue> out){
-        List<Cue> all=new ArrayList<>(carry);carry.clear();all.addAll(s.lines);
+        gem.route="";
+        List<Cue> all=new ArrayList<>();
+        int chars=0;
+        for(Cue c:carry){
+            if(all.size()+s.lines.size()>=20||chars+c.text.length()+s.lines.stream().mapToInt(x->x.text.length()).sum()>600)break;
+            all.add(c);chars+=c.text.length();
+        }
+        carry.removeAll(all);all.addAll(s.lines);
         Map<String,Cue> unique=new LinkedHashMap<>();
         Map<Long,String> result=new HashMap<>();
         for(Cue c:all){
@@ -73,7 +80,7 @@ final class Scenes {
         for(Cue c:all){
             String k=SubtitleTimeline.key(c.text);
             Cue first=unique.get(k);String ko=result.get(c.a);
-            boolean confirmed=false;
+            boolean confirmed=first==null&&ko!=null;
             if(first!=null){
                 if(answer.containsKey(first.a)){ko=answer.get(first.a);confirmed=true;}
                 else if(ko==null)ko=result.get(first.a);
@@ -84,8 +91,8 @@ final class Scenes {
                 if(ko!=null)tr.directCount++;
             }
             if(ko==null){ko=c.text;tr.originals++;}
-            if(confirmed)tr.onlineCount++;
-            cache.put(c.a,c.b,c.text,ko,speaker(c,0),confirmed?"Gemini":"draft",confirmed?2:1);
+            if(confirmed&&first!=null)tr.onlineCount++;
+            cache.put(c.a,c.b,c.text,ko,speaker(c,0),confirmed?(first==null?"memory":"Gemini"):"draft",confirmed?2:1);
             if(clock==null||DeadlineRouter.replace(c.a,clock.getAsLong(),shown.contains(c.a)))SubtitleTimeline.merge(out,Collections.singletonList(new Cue(c.a,c.b,ko,c.text)));
         }
     }

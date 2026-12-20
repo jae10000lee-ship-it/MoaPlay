@@ -2,6 +2,10 @@ package kr.moa.cine;
 import java.util.*;
 public class SceneTest {
  public static void main(String[] args){
+    float[] voice=new float[320000];assert AudioVad.regions(voice).isEmpty();
+    Arrays.fill(voice,16000,32000,.1f);Arrays.fill(voice,160000,320000,.1f);
+    List<int[]> cuts=AudioVad.regions(voice);assert cuts.size()==4&&cuts.get(0)[0]==16000&&cuts.get(0)[1]==32000&&cuts.get(1)[0]==160000;
+    for(int[] c:cuts)assert c[1]-c[0]<=64000;
     SceneBuilder s=new SceneBuilder(0);int count=0,number=0;
     for(int i=0;i<800;i++){
         long a=i*4500L;

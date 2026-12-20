@@ -58,6 +58,8 @@ final class OnlineKey {
     static synchronized void clear(SharedPreferences p){
         SharedPreferences.Editor e=p.edit();
         for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage"))e.remove(k);
+        e.putBoolean("dualText198",false).putBoolean("dualJob198",false).putBoolean("voice198",false)
+            .putBoolean("textLive198",false).putBoolean("job198",false).putString("liveMode198","offline").remove("batchMode198");
         e.remove("deeplHost").remove("gemLiveModel").remove("gemBatchModel").remove("dualLive196").remove("dualBatch196")
             .remove("geminiBlockedUntil").remove("liveGenAi194").remove("batch192").remove("liveOnline192")
             .putBoolean("online19",false).remove("provider19").apply();

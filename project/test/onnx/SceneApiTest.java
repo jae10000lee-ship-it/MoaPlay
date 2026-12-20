@@ -19,6 +19,9 @@ public class SceneApiTest {
     g.transport=(url,key,b,ms)->{check(ms==20000&&b.contains("responseSchema")&&!b.contains("temperature"));calls[0]++;return answer(new JSONObject().put("lines",res).toString());};
     check(accept(g.sceneBatch(payload),req).size()==17&&calls[0]==1);
     check(g.stored("gemTotal."+Limits.day())==1);
+    OnlineTranslator audio=gem("");
+    audio.transport=(url,key,b,ms)->{check(ms==20000&&b.contains("audio/aac")&&b.contains("responseSchema")&&b.contains("inlineData"));return answer("{lines:[]}");};
+    check(audio.audioScene(payload,new byte[]{1,2,3})!=null);
     g.catalog=Collections.singleton(PREFERRED[0]);
     g.transport=(url,key,b,ms)->{
         HttpStatus e=new HttpStatus(429);

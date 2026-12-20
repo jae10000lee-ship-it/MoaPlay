@@ -513,7 +513,7 @@ public final class Main extends Ui implements Live.Listener {
         });
     }
     String dualNotice(int order){
-        return (order==1?"Gemini 실패·시간초과·429/503 시에만 DeepL 전송. 서버·설정 오류와 한도 초과, 일시 차단도 포함합니다.":
+        return (order==1?"Gemini 결과가 재생 3.5초 전까지 없거나 오류가 나면 DeepL에 해당 문장을 전송. 서버·설정 오류와 한도 초과, 일시 차단도 포함합니다.":
             "실시간 텍스트를 DeepL에 보냅니다. 실패하거나 잔량이 5% 미만이면 Gemini에 보냅니다.")+
             " 음성 직접 번역을 별도로 켜면 Gemini가 먼저 처리합니다. 실패 구간은 기기에서 인식한 텍스트만 DeepL로 보냅니다.";
     }
@@ -527,7 +527,9 @@ public final class Main extends Ui implements Live.Listener {
                 int next=order[0],old=OnlineKey.order(prefs);
                 if(next==old)return;
                 Runnable save=()->{
-                    prefs.edit().putInt("order198",next).apply();
+                    android.content.SharedPreferences.Editor edit=prefs.edit().putInt("order198",next);
+                    if(OnlineKey.dual(prefs,true)&&!prefs.getBoolean("voice198",false))edit.putString("liveMode198",next==1?"auto":"fast");
+                    edit.apply();
                     order[0]=next;paintChoices(strip,next);
                 };
                 if(!OnlineKey.dual(prefs,true)){save.run();return;}
@@ -545,10 +547,10 @@ public final class Main extends Ui implements Live.Listener {
                 dualNotice(OnlineKey.order(prefs)):
                 "일괄·미리보기에서 Gemini가 장면을 번역합니다. 429·503 오류 시 DeepL에 보냅니다.")+
                 " 자막과 문맥(DeepL 최대 직전 8줄), Gemini에는 관련 용어·말투도 전송합니다. API 요금이 발생할 수 있습니다. DeepL 사용량도 조회합니다.",
-                "동의하고 켜기",()->prefs.edit().putBoolean(flag,true).putBoolean(realtime?"textLive198":"job198",true).apply());
+                "동의하고 켜기",()->{android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(flag,true).putBoolean(realtime?"textLive198":"job198",true);if(realtime&&!prefs.getBoolean("voice198",false))e.putString("liveMode198",OnlineKey.order(prefs)==1?"auto":"fast");e.apply();});
         });
         watchSheet(sh,()->both.setChecked(OnlineKey.dual(prefs,realtime)&&OnlineKey.enabled(prefs,realtime)));
-        sh.desc("두 키를 저장한 뒤 모드별로 병행 사용을 켜세요. 새 키 등록이나 단일 서비스 전환 시 병행 설정이 해제됩니다.");
+        sh.desc("두 키를 저장한 뒤 모드별로 병행 사용을 켜세요. 키를 바꿔도 병행 설정은 유지됩니다.");
         put(sh.body,btn("저장한 서비스로 전환",14,FG,CARD,10,()->savedKeys(realtime,false)),MATCH_PARENT,44);
         put(sh.body,btn("영상별 비용 · 단가 설정",14,FG,CARD,10,this::costSettings),MATCH_PARENT,44);
 
@@ -747,7 +749,7 @@ public final class Main extends Ui implements Live.Listener {
         s.option("한국어 자막 체험  ·  9초",false,()->select(CaptionService.SAMPLE));
         s.desc(CostMeter.summary());
         s.option("영상별 비용 · 단가 설정",false,this::costSettings);
-        s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 바로 재생은 자막을 기다리지 않고 재생합니다. 일본어 → 한국어 자막은 영상별로 저장되며 자막 설정에서 내보낼 수 있습니다.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n실시간·일괄 온라인 번역은 각각 동의해야 켜집니다. Gemini 음성 모드에서 오류가 나면 해당 구간만 기기에서 처리하고 자동 복귀를 시도합니다. Gemini 음성 직접 번역을 별도로 켜면 영상의 음성이 약 4초씩 전송되며 API 요금이 발생할 수 있습니다. 선택한 서비스에 자막과 관련 문맥·용어·말투를 전송할 수 있습니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
+        s.desc("영상 열기에서 파일을 고르세요. 갤러리나 내 파일에서 영상을 공유해도 됩니다.\n\n실시간 자막에서 언어를 고르고 스위치를 켜세요. 언어 버튼에서 음성 언어, 자막 언어와 모델을 선택하세요. 바로 재생은 자막을 기다리지 않고 재생합니다. 일본어 → 한국어 자막은 영상별로 저장되며 자막 설정에서 내보낼 수 있습니다.\n\nAI 자막 생성에서 말하는 언어와 분석 구간을 고르세요. 생성이 끝나면 문장을 눌러 이동하고 연필을 눌러 수정할 수 있습니다. 저장 버튼으로 SRT 또는 VTT 파일을 내보내세요.\n\n화면 양쪽 두 번 누르기  ·  10초 이동\n좌우로 밀기  ·  원하는 장면 찾기\n왼쪽 위아래  ·  화면 밝기\n오른쪽 위아래  ·  소리 크기\n\n실시간·일괄 온라인 번역은 각각 동의해야 켜집니다. Gemini 음성 모드에서 오류가 나면 해당 구간만 기기에서 처리하고 자동 복귀를 시도합니다. Gemini 음성 직접 번역을 별도로 켜면 영상에서 발화를 추정해 10~20초 단위로 압축 전송하며 API 요금이 발생할 수 있습니다. 선택한 서비스에 자막과 관련 문맥·용어·말투를 전송할 수 있습니다. 준비 중이거나 실패하면 Google ML Kit으로 번역합니다. 언어팩과 추가 모델은 첫 사용 시 다운로드합니다. SDK는 진단 정보를 전송할 수 있습니다. 음악이나 겹치는 대화는 틀릴 수 있습니다. 보호된 영상이나 일부 코덱은 지원되지 않습니다.");
         s.desc(JaKoOnnxTranslator.diagnostics()+"\n"+LlamaTranslator.diagnostics());
         if(!prefs.getBoolean("direct15",true))s.option("ONNX 메모리 캐시 비우기",false,this::clearOnnx);
         s.option("번역 SDK 라이선스",false,()->{
