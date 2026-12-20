@@ -67,7 +67,7 @@ public class AudioTest {
         };
         check("성공".equals(tr.translate("ja","成功"))&&tr.modelUsed.equals(OnlineTranslator.PREFERRED[1]));
         check("성공".equals(tr.translate("ja","成功"))&&calls[0]==4&&tr.resolved.equals("gemini-mock"));
-        calls[0]=0;tr.batchMode=false;
+        calls[0]=0;tr.batchMode=false;tr.catalog=Collections.singleton(OnlineTranslator.PREFERRED[0]);
         tr.transport=(url,auth,body,ms)->{check(ms==12000);calls[0]++;throw new SocketTimeoutException();};
         int[] local={0},remote={0};
         GeminiStream recovery=new GeminiStream(tr,0,(rows,t)->{if(!rows.isEmpty()&&rows.get(0).text.equals("복구"))remote[0]++;});

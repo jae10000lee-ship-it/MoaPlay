@@ -41,7 +41,7 @@ public class NetworkTest {
             a.transport=(u,k,b,m)->{n[0]++;throw new HttpStatus(code);};
             check(a.translate("ja","文")==null&&n[0]==1&&a.disabled==(code!=400));
         }
-        n[0]=0;tr.transport=(u,k,b,m)->{n[0]++;throw new SocketTimeoutException();};
+        tr.catalog=Collections.singleton(PREFERRED[1]);n[0]=0;tr.transport=(u,k,b,m)->{n[0]++;throw new SocketTimeoutException();};
         for(int i=0;i<4;i++)tr.translate("ja","文");
         check(tr.reason().equals("circuit")&&n[0]==3);
         tr.openUntil=System.nanoTime()-1;tr.transport=(u,k,b,m)->answer("성공");

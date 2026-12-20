@@ -26,9 +26,16 @@ final class CaptionTranslator implements AutoCloseable {
     int onlineCount,llmCount;
     java.util.function.BooleanSupplier record=()->false;
     String fileHash="";
+    void video(String key,long start){
+        fileHash=key.substring(0,8);
+        if(online instanceof OnlineTranslator)((OnlineTranslator)online).bind(key,start);
+    }
+    boolean deepContext(){return online instanceof OnlineTranslator&&((OnlineTranslator)online).provider==1&&live;}
+    String notice(){return online instanceof OnlineTranslator?((OnlineTranslator)online).notice():"";}
     final Deque<String> history=new ArrayDeque<>();
     String context(){
         String v=String.join("\n",history);
+        if(deepContext())return v;
         return v.length()>400?v.substring(v.length()-400):v;
     }
     boolean live;
@@ -42,7 +49,7 @@ final class CaptionTranslator implements AutoCloseable {
     private int cursor;
     private final Map<TextTranslator,Map<Sentences.Group,String>> results=new IdentityHashMap<>();
     private String fetch(TextTranslator tr,Sentences.Group g,String input)throws Exception{
-        if(live||tr.capacity()<=1)return tr.translate(g.lang,input,context());
+        if(live||tr.capacity()<=1)return tr.translate(g.lang,input,tr==online?context():OnlineTranslator.contextLines(context(),4));
         Map<Sentences.Group,String> cache=results.computeIfAbsent(tr,k->new IdentityHashMap<>());
         if(!cache.containsKey(g)){
             List<String> inputs=new ArrayList<>();
@@ -50,7 +57,7 @@ final class CaptionTranslator implements AutoCloseable {
             int size=0;
             for(int j=cursor;j<windowGroups.size()&&keys.size()<tr.capacity();j++){
                 Sentences.Group next=windowGroups.get(j);
-                if(!"ja".equals(next.lang))break;
+                if(!"ja".equals(next.lang)||!keys.isEmpty()&&next.a-keys.get(keys.size()-1).b>2500)break;
                 if(JaKoPhrases.lookup(next.text,personal,false)!=null)continue;
                 String s=Japanese.translationInput(next.text);
                 if(s.isEmpty())continue;
@@ -95,7 +102,7 @@ final class CaptionTranslator implements AutoCloseable {
     final Sentences sentences=new Sentences();
     long latest;
     String llmFailure="";
-    String warning(){return (online instanceof OnlineTranslator&&((OnlineTranslator)online).modelChanged?" · 지정 모델 사용 불가 → 자동 선택":"")+(onlineFailure.isEmpty()?"":" · "+issue()+" → "+(alternative.isEmpty()?"기기 번역":alternative+" 대체"))+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
+    String warning(){return (notice().isEmpty()?"":" · "+notice())+(onlineFailure.isEmpty()?"":" · "+issue()+" → "+(alternative.isEmpty()?"기기 번역":alternative+" 대체"))+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
     String usage(){
         String model=directCount>0&&backupCount>0?"혼합 ONNX + ML Kit":directCount>0?"ONNX":backupCount>0?"ML Kit":"";
         if(llmCount>0)model="LLM "+llmCount+" "+model;
@@ -113,6 +120,7 @@ final class CaptionTranslator implements AutoCloseable {
         ArrayList<Sentences.Group> groups=sentences.collect(rows,lang,edge,last);
         rows.clear();
         windowGroups=groups;results.clear();
+        if(online instanceof OnlineTranslator)((OnlineTranslator)online).advance(edge);
         for(cursor=0;cursor<groups.size();cursor++){
             Sentences.Group g=groups.get(cursor);
             if(cancel.stopped())break;
@@ -143,7 +151,7 @@ final class CaptionTranslator implements AutoCloseable {
             if(!cancel.stopped()){
                 if(!onlineFailure.isEmpty()&&!"online".equals(used))alternative="phrase".equals(used)?"회화 사전":"original".equals(used)?"원문":alternative;
                 if(record.getAsBoolean())TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,g.text,text==null?g.text:text);
-                if(pair&&text!=null){if(history.size()==2)history.removeFirst();history.addLast(g.text+"\n"+text);}
+                if(pair&&text!=null){while(history.size()>=(deepContext()?4:2))history.removeFirst();history.addLast(g.text.replace('\n',' ')+"\n"+text.replace('\n',' '));}
             }
             if(llm!=null&&llm.reason().startsWith("load_"))llmFailure=llm.reason();
             setupMs=(llm==null?0:llm.setupMillis())+backup.setupMillis()+(primary==null?0:primary.setupMillis());

@@ -9,7 +9,7 @@ echo "41bb3b51b6a2e489cd39f538d5a1c74e4333845ab1ccad63e752b6f19ebeee45  $D/ort.j
 echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $D/json.jar" | sha256sum -c -
 bash project/morph.sh host
 CL=$D/ort.jar:$D/json.jar:$D
-java -m jdk.compiler/com.sun.tools.javac.Main -cp "$CL:tools/android-35/android.jar:$(echo build/ml/out/*.jar | tr ' ' ':')" -d "$D" project/src/kr/moa/cine/{Engine,CostMeter,OnlineTranslator,GeminiStream,SenseVoice,Prompts,LlamaPack,LlamaTranslator,DecodePolicy,TranslationLog,TextTranslator,JaKo*,CaptionTranslator,MlKitTranslator,Subs,Speech,Sentences,Japanese}.java project/test/onnx/*.java
+java -m jdk.compiler/com.sun.tools.javac.Main -cp "$CL:tools/android-35/android.jar:$(echo build/ml/out/*.jar | tr ' ' ':')" -d "$D" project/src/kr/moa/cine/{Engine,Lookahead,CostMeter,OnlineTranslator,GeminiStream,SenseVoice,Prompts,LlamaPack,LlamaTranslator,DecodePolicy,TranslationLog,TextTranslator,JaKo*,CaptionTranslator,MlKitTranslator,Subs,Speech,Sentences,Japanese}.java project/test/onnx/*.java
 run_java(){ java -Djava.library.path=build/host -cp "$CL" "kr.moa.cine.$@"; }
 pack=${1:-build/onnx-qa/pack}
 if [[ ! -f "$pack/ready" ]];then run_java Install "$pack";fi
@@ -17,6 +17,9 @@ shift || true
 if [[ -n "${SENSE_DIR:-}" ]];then for mode in "" batch;do run_java SenseTest "$SENSE_DIR" $mode < project/assets/japanese.mp4;done;fi
 python3 project/test/onnx/reuse.py "$CL"
 run_java NetworkTest
+run_java RoutingTest
+python3 -c 'import wave,sys; f=wave.open(sys.argv[1],"wb"); f.setparams((1,2,16000,0,"NONE","")); f.writeframes(bytes(32000*40)); f.close()' "$D/silence.wav"
+run_java SilenceTest < "$D/silence.wav"
 run_java AudioTest < project/assets/japanese.mp4
 run_java Faults "$pack"
 if [[ -n "${SENSE_DIR:-}" ]];then

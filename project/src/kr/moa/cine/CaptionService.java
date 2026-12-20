@@ -56,10 +56,10 @@ public final class CaptionService extends Service {
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
         tr.live=live;
         if(!localOnly&&OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
-            OnlineTranslator client=OnlineKey.open(settings,()->cancel.stopped()||!OnlineKey.enabled(settings,live),tr.personal);
+            OnlineTranslator client=OnlineKey.route(settings,live,cancel,tr.personal);
             if(client!=null)client.batchMode=!live;
             tr.online=client;
-            tr.onlineName=OnlineTranslator.NAMES[settings.getInt("provider19",0)];
+            tr.onlineName=OnlineTranslator.NAMES[OnlineKey.primary(settings,live)];
             if(tr.online==null)tr.onlineFailure="키 오류 · 다시 입력";
         }
         if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))&&"llm".equals(settings.getString("engine18","onnx"))){
@@ -201,7 +201,7 @@ public final class CaptionService extends Service {
         try(ParcelFileDescriptor fd=openSource(this,w.uri);
             SenseVoice sense=w.modelIndex==4&&"ja".equals(w.lang)?SenseVoice.open(getNoBackupFilesDir(),msg->status(w,msg),()->w.stop):null;
             CaptionTranslator tr=translator(this,w.lang,w.target,false,msg->status(w,msg),()->w.stop)){
-            tr.fileHash=id(w.uri.toString()).substring(0,8);
+            tr.video(id(w.uri.toString()),w.from);
             if(w.resume){
                 ArrayList<Cue> prior=Subs.load(draft);
                 prior.removeIf(c->c.b>w.from);
