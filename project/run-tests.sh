@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"/..
 mkdir -p build/qa
-java -m jdk.compiler/com.sun.tools.javac.Main -d build/qa project/src/kr/moa/cine/{MediaId,SubtitleTimeline,Engine,DecodePolicy,Subs,Japanese,JaKoPhrases,Speech,Sentences,CaptionStatus,Estimate}.java project/test/*.java
+java -m jdk.compiler/com.sun.tools.javac.Main -d build/qa project/src/kr/moa/cine/{Transfer,MediaId,SubtitleTimeline,Engine,DecodePolicy,Subs,Japanese,JaKoPhrases,Speech,Sentences,CaptionStatus,Estimate}.java project/test/*.java
 java -cp build/qa kr.moa.cine.SubsTest
 java -cp build/qa kr.moa.cine.Regression
 java -ea -cp build/qa kr.moa.cine.CacheTest

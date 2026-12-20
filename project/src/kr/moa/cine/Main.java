@@ -71,7 +71,7 @@ public final class Main extends Ui implements Live.Listener {
             return ()->d.unregisterOnBackInvokedCallback(cb);
         }
     }
-    int requestSerial;
+    volatile int requestSerial;
     boolean waitSync;
     int liveModel,reported;
     File exportFile(){return new File(getCacheDir(),exportName);}
@@ -101,7 +101,7 @@ public final class Main extends Ui implements Live.Listener {
     @Override protected void onCreate(Bundle b){
         super.onCreate(b);
         prefs=getSharedPreferences("moa",MODE_PRIVATE);
-        OnlineKey.migrate(prefs);
+        OnlineKey.migrate(prefs);io.execute(()->Cloud.clean(this,null,true,true));
         sizeIndex=prefs.getInt("size",1);lang=prefs.getInt("lang",3);dual=prefs.getBoolean("dual18",true);
         audio=getSystemService(AudioManager.class);setVolumeControlStream(AudioManager.STREAM_MUSIC);
         focus=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -279,7 +279,7 @@ public final class Main extends Ui implements Live.Listener {
             loadThumbnail(art,u,key);
             if(len>0 && pos>0){View p=layer(frame,new View(this),Math.max(2,(int)(90*Math.min(1.0,pos/(double)len))),3,START|BOTTOM);p.setBackgroundColor(ACC);}
             LinearLayout info=put(entry,col(),0,WRAP_CONTENT,1);
-            put(info,one(title,15,FG,true),MATCH_PARENT,23);gap(info,4);
+            put(info,one(title+(prefs.getBoolean("broken."+id(u.toString()),false)?" · 다시 선택 필요":""),15,FG,true),MATCH_PARENT,23);gap(info,4);
             boolean has=CaptionService.file(this,u).exists()||CaptionService.partial(this,u).exists();
             put(info,one((pos>2000?clock(pos)+"부터":"처음부터")+(len>0?"  /  "+clock(len):"")+(has?"     자막 있음":""),12,has?MINT:SUB,false),MATCH_PARENT,20);
             put(entry,glyph("next",DIM,20,"이어 보기",null),27,44);
@@ -617,6 +617,13 @@ public final class Main extends Ui implements Live.Listener {
     }
     void jaSettings(){
         Sheet sh=new Sheet("일한 번역 설정");
+        sh.option("저장공간",false,()->{
+            Uri active=data==null?null:data.uri;
+            long bytes=Cloud.clean(this,active,false,false);
+            confirm(String.format(Locale.KOREA,"드라이브 임시 영상 %.3f GB 삭제",bytes/1e9),"재생 중이거나 자막 생성 중인 영상과 저장 자막은 유지합니다. 임시 영상은 7일 후 자동 정리합니다.","삭제",()->io.execute(()->{
+                Cloud.clean(this,active,true,false);h.post(()->toast("임시 영상 정리 완료"));
+            }));
+        });
         sh.desc("모든 일본어 자막의 기본 번역·모델·사전 관리");
         put(sh.body,one("온라인 AI 번역 설정",16,MINT,true),MATCH_PARENT,36);
         onlineSwitch(sh,false);onlineSwitch(sh,true);onlineActions(sh,false);
@@ -764,7 +771,7 @@ public final class Main extends Ui implements Live.Listener {
     void remember(){if(data!=null && loaded && duration>0)prefs.edit().putLong(data.key+"-pos",atEnd||duration-position<2500?0:position).putLong(data.key+"-len",duration).apply();}
     void chooseVideo(){pick(OPEN);}
     void pick(int code){
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");if(code==SUBTITLE)i.addCategory(Intent.CATEGORY_OPENABLE);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         try{startActivityForResult(i,code);}catch(ActivityNotFoundException e){toast("기본 파일 앱을 열 수 없습니다.");}
     }
@@ -830,7 +837,7 @@ public final class Main extends Ui implements Live.Listener {
         requestOpen(u,title,0,false,-1,-1);
     }
     void requestOpen(Uri u,String title,int choice,boolean second,long jump,int startLang){
-        if(!"content".equals(u.getScheme())){toast("파일 앱에서 다시 열어 주세요.");return;}
+        if(!"content".equals(u.getScheme())&&!"file".equals(u.getScheme())){toast("파일 앱에서 다시 열어 주세요.");return;}
         int serial=++requestSerial;
         if(data==null&&root.getChildCount()==0){
             TextView loading=layer(root,txt("영상 여는 중…",16,FG,false),MATCH_PARENT,MATCH_PARENT,CENTER);
@@ -846,20 +853,57 @@ public final class Main extends Ui implements Live.Listener {
                 }catch(Exception ignored){}
             }
             String display=name==null?"선택한 영상":name;
+            ProgressDialog[] progress={null};
+            long[] last={-1000};
             try{
-                ParcelFileDescriptor fd=CaptionService.openSource(this,u);
+                ParcelFileDescriptor fd=Cloud.prepare(this,u,display,size->{
+                    CompletableFuture<Boolean> ok=new CompletableFuture<>();
+                    h.post(()->{
+                        if(serial!=requestSerial||isDestroyed()){ok.complete(false);return;}
+                        new AlertDialog.Builder(this).setTitle("모바일 데이터 사용")
+                         .setMessage((size>0?String.format(Locale.KOREA,"약 %.3f GB",size/1e9):"크기를 알 수 없는 영상")+"를 모바일 데이터로 받습니다. 요금이 발생할 수 있습니다.")
+                         .setPositiveButton("계속 받기",(dialog,n)->ok.complete(true)).setNegativeButton("취소",(dialog,n)->ok.complete(false))
+                         .setOnCancelListener(dialog->ok.complete(false)).show();
+                    });
+                    try{while(serial==requestSerial){try{if(ok.get(250,TimeUnit.MILLISECONDS))return;break;}catch(TimeoutException wait){}}}catch(Exception ignored){}
+                    throw new InterruptedIOException();
+                },(bytes,total)->{
+                    if(serial!=requestSerial)return false;
+                    if(SystemClock.elapsedRealtime()-last[0]>250){
+                        last[0]=SystemClock.elapsedRealtime();
+                        h.post(()->{
+                            if(serial!=requestSerial||isDestroyed())return;
+                            if(progress[0]==null){
+                                ProgressDialog dialog=progress[0]=new ProgressDialog(this);dialog.setTitle("드라이브에서 받는 중");
+                                dialog.setButton(DialogInterface.BUTTON_NEGATIVE,"취소",(d,n)->dialog.cancel());
+                                dialog.setOnCancelListener(d->{if(serial==requestSerial){requestSerial++;if(data==null)home();}});
+                                dialog.setMessage("준비 중");dialog.show();
+                            }
+                            progress[0].setMessage(total>0?(100*bytes/total)+"%":bytes/1048576+" MB");
+                        });
+                    }
+                    return true;
+                });
                 if(fd==null)throw new IOException();
                 try{SegmentCache.attach(this,u,fd);}catch(Exception bad){fd.close();throw bad;}
                 runOnUiThread(()->{
                     if(serial!=requestSerial||isDestroyed()||isFinishing()){try{fd.close();}catch(IOException ignored){}return;}
+                    prefs.edit().remove("broken."+id(u.toString())).apply();
                     int impl=choice!=0?choice:prefs.getInt("engine",0);
                     if(impl==0)impl=CaptionService.JAPAN.equals(u)||CaptionService.SAMPLE.equals(u)||display.toLowerCase(Locale.ROOT).matches(".*[.](mp4|m4v|3gp|3gpp|mp3|aac)")?1:2;
                     attachFile(u,display,impl,second,fd,jump,startLang);
                 });
             }catch(Exception ex){runOnUiThread(()->{
                 if(serial!=requestSerial||isDestroyed())return;
-                if(data==null)home();toast("영상 위치와 접근 권한을 확인해 주세요.");
-            });}
+                if(!(ex instanceof InterruptedIOException))prefs.edit().putBoolean("broken."+id(u.toString()),true).apply();
+                if(data==null)home();
+                if(ex instanceof InterruptedIOException)return;
+                AlertDialog.Builder alert=new AlertDialog.Builder(this).setMessage(Transfer.reason(ex,Cloud.remote(u))).setNegativeButton("닫기",null);
+                if(ex instanceof SecurityException)alert.setPositiveButton("다시 선택",(d,n)->pick(OPEN));
+                else alert.setPositiveButton("다시 시도",(d,n)->requestOpen(u,title,choice,second,jump,startLang))
+                    .setNeutralButton("다운로드 방법 보기",(d,n)->new AlertDialog.Builder(this).setMessage("드라이브 앱에서 ⋮ → 다운로드 후 동영상 열기 → 다운로드 폴더에서 열어 주세요.").setPositiveButton("확인",null).show());
+                alert.show();
+            });}finally{h.post(()->{if(progress[0]!=null)progress[0].dismiss();});}
         });
     }
     void attachFile(Uri u,String title,int choice,boolean second,ParcelFileDescriptor fd,long jump,int startLang){
