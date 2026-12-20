@@ -162,5 +162,5 @@ with tempfile.TemporaryDirectory() as temp:
  tr.close();System.out.println("PASS mock language switches, unsupported codes, model timeout, empty result, single cue timeout and recovery");
  }}''')
  src=pathlib.Path('project/src/kr/moa/cine')
- subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp','build/onnx-qa/json.jar','-d',d,*d.glob('*.java'),*[src/(n+'.java') for n in ['Subs','Japanese','JaKoPhrases','Speech','Sentences','CaptionTranslator','TextTranslator','MlKitTranslator','JaKoPack','TranslationLog','OnlineTranslator','CostMeter','Prompts','DecodePolicy']]],check=True)
+ subprocess.run(['java','-m','jdk.compiler/com.sun.tools.javac.Main','-cp','build/onnx-qa/json.jar','-d',d,*d.glob('*.java'),*[src/(n+'.java') for n in ['SubtitleTimeline','Subs','Japanese','JaKoPhrases','Speech','Sentences','CaptionTranslator','TextTranslator','MlKitTranslator','JaKoPack','TranslationLog','OnlineTranslator','CostMeter','Prompts','DecodePolicy']]],check=True)
  subprocess.run(['java','-cp',str(d)+':build/onnx-qa/json.jar','kr.moa.cine.TranslatorCheck'],check=True)

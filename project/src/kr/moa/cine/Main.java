@@ -271,7 +271,7 @@ public final class Main extends Ui implements Live.Listener {
         }
         for(int i=0;i<recent.length();i++)try{
             JSONObject item=recent.getJSONObject(i);Uri u=Uri.parse(item.getString("uri"));String title=item.getString("title");
-            String key=id(u.toString());long pos=prefs.getLong(key+"-pos",0);long len=prefs.getLong(key+"-len",0);
+            String key=SegmentCache.key(this,u);long pos=prefs.getLong(key+"-pos",0);long len=prefs.getLong(key+"-len",0);
             LinearLayout entry=put(main,row(),MATCH_PARENT,76);tap(entry,null,13,()->open(u,title));
             FrameLayout frame=put(entry,new FrameLayout(this),90,54);frame.setBackground(box(SURF,10));frame.setClipToOutline(true);gap(entry,13);
             layer(frame,glyph("play",LIT,18,"재생",null),MATCH_PARENT,MATCH_PARENT,CENTER);
@@ -756,8 +756,8 @@ public final class Main extends Ui implements Live.Listener {
     void addHistory(){
         if(data==null||CaptionService.JAPAN.equals(data.uri)||CaptionService.SAMPLE.equals(data.uri)||!prefs.getBoolean("history",true))return;
         try{
-            JSONArray old=recent(),items=new JSONArray();items.put(new JSONObject().put("uri",data.uri.toString()).put("title",data.title));
-            for(int i=0;i<old.length()&&items.length()<12;i++)if(!old.getJSONObject(i).getString("uri").equals(data.uri.toString()))items.put(old.get(i));
+            JSONArray old=recent(),items=new JSONArray();items.put(new JSONObject().put("uri",data.uri.toString()).put("title",data.title).put("mid",data.key));
+            for(int i=0;i<old.length()&&items.length()<12;i++)if(!old.getJSONObject(i).optString("mid").equals(data.key)&&!old.getJSONObject(i).getString("uri").equals(data.uri.toString()))items.put(old.get(i));
             prefs.edit().putString("recent",items.toString()).apply();
         }catch(Exception ignored){}
     }
@@ -849,6 +849,7 @@ public final class Main extends Ui implements Live.Listener {
             try{
                 ParcelFileDescriptor fd=CaptionService.openSource(this,u);
                 if(fd==null)throw new IOException();
+                try{SegmentCache.attach(this,u,fd);}catch(Exception bad){fd.close();throw bad;}
                 runOnUiThread(()->{
                     if(serial!=requestSerial||isDestroyed()||isFinishing()){try{fd.close();}catch(IOException ignored){}return;}
                     int impl=choice!=0?choice:prefs.getInt("engine",0);
@@ -864,7 +865,7 @@ public final class Main extends Ui implements Live.Listener {
     void attachFile(Uri u,String title,int choice,boolean second,ParcelFileDescriptor fd,long jump,int startLang){
         boolean sameSession=startLang>=0&&startLang<LANG.length&&data!=null&&u.equals(data.uri);
         int previousTarget=liveTarget,previousModel=liveModel;
-        closePlayer();engine=choice;triedFallback=second;descriptor=fd;data=new VideoData(u,title);
+        closePlayer();engine=choice;triedFallback=second;descriptor=fd;data=new VideoData(u,title);data.key=SegmentCache.key(this,u);
         opening=true;ready=atEnd=dragging=locked=mutedControls=false;highlight=-1;seenCount=-1;doneSeen=false;observed=null;awaiting=false;
         duration=prefs.getLong(data.key+"-len",0);position=jump>=0?jump:prefs.getLong(data.key+"-pos",0);pendingJump=position;
         delay=prefs.getLong(data.key+"-delay",0);skipUpdate=0;showSubs=true;
@@ -1317,6 +1318,13 @@ public final class Main extends Ui implements Live.Listener {
     }
     void subOptions(){
         Sheet s=new Sheet("자막 설정");
+        if(data!=null)s.option("이 영상 자막 저장",false,()->{
+            VideoData video=data;int track=live!=null?live.track:prefs.getInt(video.key+".track",0);
+            confirm("자막 저장","현재 트랙의 캐시 자막으로 앱에 저장한 자막을 교체합니다.","저장",()->io.execute(()->{
+                try{SegmentCache.get(this,video.uri,track).exportSrt(CaptionService.file(this,video.uri));h.post(()->toast("SRT와 원문 저장 완료"));}
+                catch(Exception e){h.post(()->toast("저장할 자막과 여유 공간을 확인하세요."));}
+            }));
+        });
         s.desc("AI 및 외부 자막 싱크  ·  양수면 늦게 표시됩니다. 저장할 때도 적용됩니다.");
         LinearLayout tuning=put(s.body,row(),MATCH_PARENT,48);
         TextView val=one(delayLabel(),18,MINT,true);val.setGravity(CENTER);
@@ -1751,9 +1759,10 @@ public final class Main extends Ui implements Live.Listener {
         restartLive();
     }
     void restartLive(){
-        if(live!=null)live.stop();
+        Live previous=live;
+        if(previous!=null)previous.retire();
         live=new Live(position);reported=0;
-        cues=new ArrayList<>();showSubs=true;
+        showSubs=true;
         int index=0;
         if(loaded){
             player.setSpuTrack(-1);
@@ -1767,7 +1776,10 @@ public final class Main extends Ui implements Live.Listener {
         if(waitSync&&ready&&player.isPlaying()){waiting=true;player.pause();}
         liveUI();refreshRows();info(waiting?"자막 준비 중 · ▶ 영상 먼저 보기":LANG[liveLang]+" 자막 준비 중");
         final Live job=live;
-        final int track=index;
+        final int track=index;job.track=index;job.length=duration;
+        if(previous==null||previous.track!=track||!previous.pair)cues=new ArrayList<>();
+        job.pair="ja".equals(CODES[liveLang])&&"ko".equals(CODES[liveTarget]);
+        if(!job.pair)cues=new ArrayList<>();
         Runnable start=()->{if(live==job&&!job.canceled)job.start(getApplicationContext(),data.uri,CODES[liveLang],CODES[liveTarget],liveModel,track,this);};
         int download=liveModel==3?4:liveModel;
         if(!Live.audioEnabled(prefs,CODES[liveLang],CODES[liveTarget])&&!installed(download)&&PackJob.metered(this)){
@@ -1782,7 +1794,7 @@ public final class Main extends Ui implements Live.Listener {
     }
     public void publish(Live job,ArrayList<Cue> lines,long until){
         if(job!=live)return;
-        job.drafts.removeIf(c->c.b<=until);job.until=Math.max(job.until,until);cues.addAll(lines);if(job.originalCount>0&&reported==0){reported=job.originalCount;toast("일부 자막은 번역하지 못해 원문을 표시합니다.");}
+        job.drafts.removeIf(c->c.b<=until);job.until=Math.max(job.until,until);SubtitleTimeline.merge(cues,lines);if(job.originalCount>0&&reported==0){reported=job.originalCount;toast("일부 자막은 번역하지 못해 원문을 표시합니다.");}
         if(job.until>position)releaseWait();liveUI();refreshRows();
     }
     public void complete(Live job,int rc){

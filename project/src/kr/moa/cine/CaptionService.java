@@ -115,10 +115,10 @@ public final class CaptionService extends Service {
         synchronized void add(List<Cue> c){lines.addAll(c);count=lines.size();}
         void cancel(){stop=true;try{Engine.interrupt(true);}catch(Throwable ignored){}}
     }
-    static File file(Context c,Uri u){return new File(c.getFilesDir(),id(u.toString())+".srt");}
-    static File partial(Context c,Uri u){return new File(c.getFilesDir(),id(u.toString())+".part");}
+    static File file(Context c,Uri u){return new File(c.getFilesDir(),SegmentCache.key(c,u)+".srt");}
+    static File partial(Context c,Uri u){return new File(c.getFilesDir(),SegmentCache.key(c,u)+".part");}
     static SharedPreferences checkpoints(Context c,Uri u){
-        return c.getSharedPreferences("checkpoint-"+id(u.toString()),MODE_PRIVATE);
+        return c.getSharedPreferences("checkpoint-"+SegmentCache.key(c,u),MODE_PRIVATE);
     }
     static Intent resumeJob(Context c,Uri u,String title){
         SharedPreferences p=checkpoints(c,u);
@@ -201,7 +201,9 @@ public final class CaptionService extends Service {
         try(ParcelFileDescriptor fd=openSource(this,w.uri);
             SenseVoice sense=w.modelIndex==4&&"ja".equals(w.lang)?SenseVoice.open(getNoBackupFilesDir(),msg->status(w,msg),()->w.stop):null;
             CaptionTranslator tr=translator(this,w.lang,w.target,false,msg->status(w,msg),()->w.stop)){
-            tr.video(id(w.uri.toString()),w.from);
+            tr.video(SegmentCache.key(this,w.uri),w.from);
+            SegmentCache cache="ja".equals(w.lang)&&"ko".equals(w.target)?SegmentCache.get(this,w.uri,w.track):null;
+            tr.memory=cache;
             if(w.resume){
                 ArrayList<Cue> prior=Subs.load(draft);
                 prior.removeIf(c->c.b>w.from);
@@ -217,6 +219,7 @@ public final class CaptionService extends Service {
             if("ko".equals(w.target)&&("ja".equals(w.lang)||"auto".equals(w.lang)))
                 tr.partial=(out,edge)->{if(!w.stop){w.add(out);w.now=edge;w.originals=priorOriginals+tr.originals;}};
             Engine engine=new Engine(){
+                long covered=w.from;
                 byte[] samples(float[] pcm){return sense.recognize(pcm);}
                 long setup;
                 final Speech speech=new Speech();
@@ -235,6 +238,7 @@ public final class CaptionService extends Service {
                     if(t<=w.from){w.estimate.begin(SystemClock.elapsedRealtime(),t);return;}
                     t=tr.window(chunk,src,t,flushing||total>0&&t>=total-25);
                     if(w.stop)return;
+                    if(cache!=null){cache.cover(covered,t,total);covered=t;}
                     w.originals=previous+tr.originals;
                     w.add(chunk);chunk.clear();
                     w.now=t;if(total>w.from)w.total=total;
@@ -252,7 +256,7 @@ public final class CaptionService extends Service {
             if(rc==0 && w.count>0){
                 if(!w.preview()){
                 save(dest,w.copy());Subs.remove(draft);checkpoints(this,w.uri).edit().clear().apply();
-                getSharedPreferences("moa",MODE_PRIVATE).edit().remove(id(w.uri.toString())+"-delay").apply();
+                getSharedPreferences("moa",MODE_PRIVATE).edit().remove(SegmentCache.key(this,w.uri)+"-delay").apply();
                 w.saved=true;}
                 w.message=(w.preview()?"미리보기 · 저장 안 함 ":"자막 ")+w.count+"개 완료"+(w.resume?" · 엔진 횟수는 재개 이후":"")+tr.warning()+(tr.onlineCount>0?" · 온라인 "+tr.onlineCount:"")+(tr.llmCount>0?" · LLM "+tr.llmCount:"")+(tr.directCount>0?" · ONNX "+tr.directCount:"")+(tr.phraseCount>0?" · 사전 "+tr.phraseCount:"")+(tr.backupCount>0?" · ML Kit "+tr.backupCount:"")+(w.originals>0?" · 번역 불가 "+w.originals+"개 원문 유지":"");
             }else if(rc==1){

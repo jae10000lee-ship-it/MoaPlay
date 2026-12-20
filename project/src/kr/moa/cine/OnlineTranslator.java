@@ -311,6 +311,7 @@ final class OnlineTranslator implements TextTranslator {
         String[] values=batch(Collections.singletonList(t),ctx);
         return values==null?null:values[0];
     }
+    boolean gemUsed(){return (usedPeer&&peer!=null?peer.provider:provider)==3;}
     OnlineTranslator peer;
     boolean usedPeer,quota456;
     String route="";
