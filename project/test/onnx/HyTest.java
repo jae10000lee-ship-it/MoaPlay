@@ -7,6 +7,9 @@ public final class HyTest {
         if(!JaKoPack.valid(LlamaPack.MODEL,new File(dir,LlamaPack.NAME),()->false))throw new AssertionError("model");
         try(LlamaTranslator tr=new LlamaTranslator(dir,1,JaKoPhrases.parse("図書館 = 도서관\n部長 = 부장님"),()->false,s->{})){
             String source="これから図書館に行きます。";
+            String[] batch=tr.batch(Arrays.asList(source,"一緒に行きませんか？","これは本です。","お腹が空きました。","今日は晴れです。"),"");
+            System.out.println("Hy batch "+Arrays.toString(batch)+" "+tr.reason());
+            if(batch==null||batch.length!=5)throw new AssertionError("batch");
             String first=tr.prompt(source,"");
             if(first.contains("부장님")||!first.contains("도서관")||!first.contains("해요체"))throw new AssertionError();
             String both=tr.prompt(source,"前の発話");

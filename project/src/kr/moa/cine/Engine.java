@@ -22,6 +22,7 @@ abstract class Engine {
         ArrayList<Runnable> events=new ArrayList<>();
         Future<?> pending;
         Throwable failure;
+        byte[] samples(float[] pcm){return sink.samples(pcm);}
         Relay(Engine receiver){sink=receiver;}
         void join(){
             if(pending==null)return;
@@ -33,8 +34,9 @@ abstract class Engine {
             if(interrupted)Thread.currentThread().interrupt();
         }
         void onLanguage(String code){events.add(()->sink.onLanguage(code));}
-        void onText(long a,long b,byte[] bytes){events.add(()->sink.onText(a,b,bytes));}
+        void onText(long a,long b,byte[] bytes){sink.draft(a,b,bytes);events.add(()->sink.onText(a,b,bytes));}
         void onProgress(long pos,long total){
+            sink.preview(pos);
             join();
             if(failure!=null)throw new IllegalStateException(failure);
             ArrayList<Runnable> ready=events;
@@ -49,14 +51,15 @@ abstract class Engine {
             if(failure!=null)throw new IllegalStateException(failure);
         }
     }
+    void draft(long a,long b,byte[] text){}
+    void preview(long t){}
+    byte[] samples(float[] pcm){throw new UnsupportedOperationException();}
     boolean flushing;
     int transcribe(int fd,String model,String language,int track,long start,long end,boolean careful,java.util.function.LongSupplier flushAt){
         int rc;
-        if(language.matches("(live/)?(ja|auto)")&&Runtime.getRuntime().availableProcessors()>=4){
-            Relay r=new Relay(this);
-            try{rc=r.analyze(fd,model,language,track,start,end,careful);}
-            finally{r.finish();}
-        }else rc=analyze(fd,model,language,track,start,end,careful);
+        Relay r=new Relay(this);
+        try{rc=r.analyze(fd,model,language,track,start,end,careful);}
+        finally{r.finish();}
         long at=flushAt.getAsLong();
         if(rc==0&&at>0){
             flushing=true;

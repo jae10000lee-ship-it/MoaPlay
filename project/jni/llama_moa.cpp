@@ -20,14 +20,15 @@ enum class Action { end, skip, append };
 static constexpr Action action(bool eog,bool control){
     return eog?Action::end:control?Action::skip:Action::append;
 }
-static constexpr bool lastStep(int step){return step==255;}
+static constexpr int limitFor(int n){return std::min(220,2*n+24);}
 static_assert(action(false,true)==Action::skip && action(true,true)==Action::end);
-static_assert(action(false,false)==Action::append && lastStep(255) && !lastStep(254));
+static_assert(action(false,false)==Action::append && limitFor(10)==44 && limitFor(768)==220);
 using Clock=std::chrono::steady_clock;
 struct Session {
     llama_model *model=nullptr;
     llama_context *ctx=nullptr;
     Clock::time_point until;
+    std::vector<llama_token> prefix;
     ~Session(){if(ctx)llama_free(ctx);if(model)llama_model_free(model);}
 };
 static bool expired(void *p){return Clock::now()>=static_cast<Session*>(p)->until;}
@@ -45,7 +46,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_kr_moa_cine_LlamaTranslator_load(JNIEnv*
         p->model=llama_model_load_from_file(bytes(e,file).c_str(),mp);
         if(!p->model)return failed("load_model",-1);
         auto cp=llama_context_default_params();
-        cp.n_ctx=1024;cp.n_batch=cp.n_ubatch=64;cp.n_threads=cp.n_threads_batch=4;
+        cp.n_ctx=1024;cp.n_batch=cp.n_ubatch=256;cp.n_threads=cp.n_threads_batch=4;
         p->ctx=llama_init_from_model(p->model,cp);
         if(!p->ctx)return failed("load_ctx",-2);
         llama_set_abort_callback(p->ctx,expired,p.get());
@@ -64,7 +65,6 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_kr_moa_cine_LlamaTranslator_generat
         jmethodID stop=e->GetMethodID(e->GetObjectClass(obj),"stopped","()Z");
         if(!stop)return nullptr;
         auto canceled=[&](){return expired(p)||e->CallBooleanMethod(obj,stop)||e->ExceptionCheck();};
-        llama_memory_clear(llama_get_memory(ctx),true);
         auto text=bytes(e,prompt);
         std::vector<llama_token> tokens(768);
         int n=llama_tokenize(vocab,text.c_str(),text.size(),tokens.data(),tokens.size(),false,true);
@@ -74,8 +74,17 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_kr_moa_cine_LlamaTranslator_generat
             return e->NewByteArray(1);
         }
         if(n<=0)return nullptr;
-        for(int i=0;i<n;i+=64){
-            if(canceled()||llama_decode(ctx,llama_batch_get_one(tokens.data()+i,std::min(n-i,64))))return nullptr;
+        // Only reuse the exact shared prefix within this translation job.
+        // Re-evaluate the final token to obtain logits, even on identical requests.
+        auto mem=llama_get_memory(ctx);
+        int keep=0;
+        while(keep<n-1 && keep<(int)p->prefix.size() && tokens[keep]==p->prefix[keep])++keep;
+        p->prefix.clear();
+        if(!keep||llama_memory_seq_pos_max(mem,0)<keep-1||!llama_memory_seq_rm(mem,0,keep,-1)){
+            llama_memory_clear(mem,false);keep=0;
+        }
+        for(int i=keep;i<n;i+=256){
+            if(canceled()||llama_decode(ctx,llama_batch_get_one(tokens.data()+i,std::min(n-i,256))))return nullptr;
         }
         std::unique_ptr<llama_sampler,decltype(&llama_sampler_free)> sampler(
             llama_sampler_chain_init(llama_sampler_chain_default_params()),llama_sampler_free);
@@ -86,14 +95,15 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_kr_moa_cine_LlamaTranslator_generat
         llama_sampler_chain_add(chain,llama_sampler_init_temp(0.7f));
         llama_sampler_chain_add(chain,llama_sampler_init_dist(19));
         std::string out;
-        for(int step=0;step<256;step++){
+        const int limit=limitFor(n);
+        for(int step=0;step<limit;step++){
             if(canceled())return nullptr;
             llama_token t=llama_sampler_sample(chain,ctx,-1);
             const auto next=action(llama_vocab_is_eog(vocab,t),llama_vocab_is_control(vocab,t));
             if(next==Action::end)break;
             if(next==Action::skip){
                 // Consume the id so sampling advances even though it emits no text.
-                if(lastStep(step))break;
+                if(step+1==limit)break;
                 if(llama_decode(ctx,llama_batch_get_one(&t,1)))return nullptr;
                 continue;
             }
@@ -102,10 +112,11 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_kr_moa_cine_LlamaTranslator_generat
             if(len<0)return nullptr;
             out.append(buf,len);
             auto end=out.find("\n\n");
-            if(end!=std::string::npos){out.resize(end);break;}
-            if(lastStep(step))break;
+            if(end!=std::string::npos&&text.find("[2] ")==std::string::npos){out.resize(end);break;}
+            if(step+1==limit)break;
             if(llama_decode(ctx,llama_batch_get_one(&t,1)))return nullptr;
         }
+        p->prefix.assign(tokens.begin(),tokens.begin()+n);
         auto result=e->NewByteArray(out.size());
         if(result)e->SetByteArrayRegion(result,0,out.size(),reinterpret_cast<const jbyte*>(out.data()));
         return result;

@@ -18,7 +18,9 @@ final class Live {
     final Handler ui=new Handler(Looper.getMainLooper());
     volatile boolean canceled,inside;
     volatile boolean japanese;
-    volatile String usage="";
+    volatile String usage="",warning="";
+    volatile int onlineCount;
+    final ArrayList<Cue> drafts=new ArrayList<>();
     volatile long clock;
     final long from;
     long until;
@@ -31,7 +33,7 @@ final class Live {
     }
     synchronized void update(long t){clock=t;notifyAll();}
     void updateCounts(CaptionTranslator tr){
-        directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();
+        directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=tr.warning();onlineCount=tr.onlineCount;
     }
     synchronized void pace(long pos){
         while(!canceled && pos-clock>=16000)try{wait(400);}catch(InterruptedException ex){stop();}
@@ -41,10 +43,12 @@ final class Live {
         queue.execute(()->{
             if(canceled)return;
             int rc=7;
+            Context app=context.getApplicationContext();
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);
+                SenseVoice sense=model==3?SenseVoice.open(app.getNoBackupFilesDir(),msg->phase=msg,()->canceled,()->PackJob.metered(app)):null;
                 CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled)){
                 tr.fileHash=id(uri.toString()).substring(0,8);
-                String path=(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();
+                String path=sense!=null?"sense-ja":(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();
                 phase="인식 중";
                 tr.partial=(out,edge)->{
                     if(canceled)return;
@@ -53,6 +57,23 @@ final class Live {
                 };
                 Engine recognizer=new Engine(){
                     ArrayList<Cue> chunk=new ArrayList<>();
+                    byte[] samples(float[] pcm){return sense.recognize(pcm);}
+                    ArrayList<Cue> raw=new ArrayList<>();
+                    final Speech draftSpeech=new Speech();
+                    void draft(long a,long b,byte[] bytes){
+                        String text=new String(bytes,StandardCharsets.UTF_8).trim();
+                        draftSpeech.add(raw,lang,a,b,text);
+                    }
+                    void preview(long t){
+                        if(t<=from||canceled)return;
+                        ArrayList<Cue> copy=raw;raw=new ArrayList<>();Speech.paginate(copy);
+                        ui.post(()->{
+                            if(canceled)return;
+                            drafts.addAll(copy);
+                            until=Math.max(until,t);
+                            listener.publish(Live.this,new ArrayList<>(),from);
+                        });
+                    }
                     String src=lang;final Speech speech=new Speech();
                     void onLanguage(String code){src=code;japanese="ja".equals(code);}
                     void onText(long a,long b,byte[] bytes){
@@ -73,7 +94,7 @@ final class Live {
                 rc=recognizer.transcribe(fd.getFd(),path,"live/"+lang,track,from,0,false,()->tr.sentences.pending==null?0:tr.latest);
             }catch(Throwable ex){android.util.Log.e("MoaPlay","Live captions",ex);}
             finally{synchronized(this){inside=false;}}
-            final int result=model!=0&&!SmallModel.at(model).ready(context)?10:rc;
+            final int result=(model==3?!SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir())):model!=0&&!SmallModel.at(model).ready(context))?10:rc;
             ui.post(()->{if(!canceled)listener.complete(this,result);});
         });
     }

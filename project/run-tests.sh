@@ -12,6 +12,7 @@ python3 project/test/translator-test.py
 if [[ "${1:-}" == full ]];then
  bash project/engines.sh host
  bash project/link.sh host
+ java -Djava.library.path=build/host -cp build/qa kr.moa.cine.RelayTest downloads/ggml-base-q5_1.bin < project/assets/japanese.mp4
  java -Djava.library.path=build/host -cp build/qa kr.moa.cine.Conversation downloads/ggml-base-q5_1.bin live/ja < project/assets/japanese.mp4
  for mode in "" cancel; do java -Djava.library.path=build/host -cp build/qa kr.moa.cine.LiveTest downloads/ggml-base-q5_1.bin $mode < project/assets/japanese.mp4; done
  java -Djava.library.path=build/host -cp build/qa kr.moa.cine.Recognize downloads/ggml-base-q5_1.bin auto 0 0 < project/assets/sample.mp4

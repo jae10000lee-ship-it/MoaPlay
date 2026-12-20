@@ -110,28 +110,22 @@ struct Job {
     }
     // Energy VAD: 20 ms frames, adaptive noise floor, at least 200 ms of quiet.
     // If there is no pause, allow 500 ms of right context on the current window.
-    bool overlap=false,firstVoice=true,openingChecked=false;
-    // A short opening window is useful only at a real pause. Once primed use longer windows.
+    bool overlap=false,firstVoice=true,sense=false;
     bool ja() const {return language=="ja";}
-    int readySamples() const {return live&&firstVoice&&!openingChecked&&ja()?5*16000:(live?9:28)*16000;}
-    int opening(){
-        if(openingChecked||!firstVoice||!live||!ja())return 0;
-        openingChecked=true;
-        int quiet=0,voiced=0;
-        double peak=0;
-        for(int i=0;i+320<=min((int)pcm.size(),5*16000);i+=320){
-            double p=framePower(i);
-            peak=max(p,peak);
-            if(p>0.000005)voiced++;
-            quiet=p<max(0.0000004,min(0.00001,peak*0.002))?quiet+320:0;
-            if(voiced>=15&&quiet>=4480&&i>=2*16000)return i+320-1280;
-        }
-        return 0;
-    }
+    int readySamples() const {return live?40000:28*16000;}
+    int scanned=0,quiet=0;
+    double peakPower=0;
     int split(bool final){
-        int start=opening();
-        if(start)return start;
-        if(pcm.size()>=(live?9:28)*16000u)return boundary();
+        if(live){
+            // Scan each decoded frame once, including the first window after a seek.
+            for(;scanned+320<=min(72000,(int)pcm.size());scanned+=320){
+                double v=framePower(scanned);
+                peakPower=max(peakPower,v);
+                quiet=v<max(4e-7,min(1e-5,peakPower*0.002))?quiet+320:0;
+                if(quiet>=3200&&scanned+320>=40000)return scanned+320;
+            }
+            if(pcm.size()>=72000)return boundary();
+        }else if(pcm.size()>=28*16000u)return boundary();
         return final?(int)pcm.size():0;
     }
     double framePower(int i){
@@ -140,8 +134,8 @@ struct Job {
         return e/80;
     }
     int boundary(){
-        int cut=(live?7:26)*16000;
-        int lo=(live?5:21)*16000,hi=(live?8:27)*16000;
+        int cut=live?56000:26*16000;
+        int lo=(live?40000:21*16000),hi=(live?64000:27*16000);
         double peak=0,floor=1;
         for(int i=lo-16000;i<hi;i+=320){
             double v=framePower(i);peak=max(peak,v);floor=min(floor,v);
@@ -155,7 +149,7 @@ struct Job {
         overlap=longest==0;
         if(!overlap)return cut;
         double best=1e99;
-        for(int i=(live?5:21)*16000;i<=(live?8:27)*16000;i+=320){
+        for(int i=(live?40000:21*16000);i<=(live?64000:27*16000);i+=320){
             double energy=0;
             for(int j=i-1280;j<i+1280;j+=4)energy+=pcm[j]*pcm[j];
             if(energy<=best){best=energy;cut=i;}
@@ -169,7 +163,21 @@ struct Job {
         for(int i=0;i<n;i+=4)energy+=pcm[i]*pcm[i];
         int window=n+(overlap?min(8000,(int)pcm.size()-n):0);
         overlap=false;
-        if(n>=4000 && energy*4/n>0.0000005){
+        if(sense&&n>=4000&&energy*4/n>0.0000005){
+            auto cls=env->GetObjectClass(target);
+            auto method=env->GetMethodID(cls,"samples","([F)[B");
+            env->DeleteLocalRef(cls);
+            if(!method)return 7;
+            auto audio=env->NewFloatArray(n);
+            if(!audio)return 7;
+            env->SetFloatArrayRegion(audio,0,n,pcm.data());
+            auto result=env->CallObjectMethod(target,method,audio);
+            env->DeleteLocalRef(audio);
+            if(env->ExceptionCheck()||!result)return 7;
+            env->CallVoidMethod(target,caption,(jlong)(base/16),(jlong)((base+n)/16),result);
+            env->DeleteLocalRef(result);
+            if(env->ExceptionCheck())return 7;
+        }else if(!sense&&n>=4000 && energy*4/n>0.0000005){
             bool openingVoice=firstVoice;firstVoice=false;
             // Keep 320 ms of trailing silence. Preserve timestamps and advance the full input clock.
             if(ja()&&!precise){
@@ -193,15 +201,15 @@ struct Job {
             if(!live && window<16*16000)p.audio_ctx=max(512,((window/320+95)/32)*32);
             p.split_on_word=!cjk;
             if(live){
-                p.audio_ctx=512;
+                p.audio_ctx=max(128,((window+319)/320+31)/32*32);
                 if(precise){p.strategy=WHISPER_SAMPLING_BEAM_SEARCH;p.beam_search.beam_size=3;}
                 p.max_len=cjk?0:108;
                 p.max_initial_ts=2.0f;
                 p.translate=false;
             }
-            if(ja()&&!precise){
+            if(!live&&ja()&&!precise){
                 int frames=((window+319)/320+64+31)/32*32;
-                p.audio_ctx=min(live?512:1500,max(live?256:384,frames));
+                p.audio_ctx=min(1500,max(384,frames));
             }
             if(!live&&precise&&ja()){p.strategy=WHISPER_SAMPLING_BEAM_SEARCH;p.beam_search.beam_size=3;}
             p.greedy.best_of=precise?3:1;
@@ -254,7 +262,7 @@ struct Job {
                 }
             }
         }
-        openingChecked=false;
+        scanned=quiet=0;peakPower=0;
         base+=n;
         pcm.erase(pcm.begin(),pcm.begin()+n);
         report(base/16);
@@ -341,13 +349,15 @@ struct Job {
         auto opt=whisper_context_default_params();opt.use_gpu=false;opt.flash_attn=false;
         unique_lock<mutex> lease(modelMutex);
         if(canceled)return 1;
-        if(!cached || cachedPath!=model){
+        sense=live&&strcmp(model,"sense-ja")==0;
+        if(sense){cached.reset();cachedPath.clear();}
+        else if(!cached || cachedPath!=model){
             cached.reset();
             cachedPath=model;
             cached.reset(whisper_init_from_file_with_params(model,opt));
         }
         ctx=cached.get();
-        if(!ctx)return 5;
+        if(!sense&&!ctx)return 5;
         pkt=av_packet_alloc();frame=av_frame_alloc();
         if(!pkt||!frame)return 7;
         int status=0;

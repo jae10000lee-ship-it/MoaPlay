@@ -49,6 +49,32 @@ with tempfile.TemporaryDirectory() as temp:
  }
  public static void main(String[] args)throws Exception{
  TranslationLog.init(new java.io.File(TranslatorCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
+ OnlineTranslator gem=new OnlineTranslator(3,"mock-secret","gemini-flash-latest",0,java.util.Collections.emptyMap(),()->false);
+ int[] requests={0};
+ gem.transport=(url,auth,body)->{
+   requests[0]++;
+   truth(url.endsWith("/gemini-flash-latest:generateContent")&&auth.equals("mock-secret")&&!body.contains(auth)&&!url.contains(auth));
+   String prompt=new org.json.JSONObject(body).getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text");
+   truth(prompt.contains("[12] ")&&!prompt.contains("[13] "));
+   StringBuilder response=new StringBuilder();
+   for(int j=1;j<=12;j++)response.append("[").append(j).append("] 번역 ").append(j).append((char)10);
+   return new org.json.JSONObject().put("candidates",new org.json.JSONArray().put(new org.json.JSONObject().put("content",OnlineTranslator.parts(response.toString())))).toString();
+ };
+ try(CaptionTranslator grouped=new CaptionTranslator("ko",m->{},()->false,new Primary(),new Primary())){
+   grouped.online=gem;
+   java.util.ArrayList<Subs.Cue> source=new java.util.ArrayList<>();
+   for(int j=0;j<12;j++)source.add(new Subs.Cue(j*2000,j*2000+1600,"確認"+j+"です。"));
+   grouped.apply(source,"ja");
+   truth(requests[0]==1&&grouped.onlineCount==12&&source.size()==12);
+   for(int j=0;j<12;j++)truth(source.get(j).a==2000*j&&source.get(j).text.equals("번역 "+(j+1)));
+   truth(TextTranslator.parse("[1] 하나"+(char)10+"[1] 둘",2)==null);
+   truth(TextTranslator.parse("[1] 하나",2)==null);
+   grouped.live=true;
+   gem.transport=(url,auth,body)->{requests[0]++;throw new OnlineTranslator.HttpStatus(429);};
+   use(grouped,"ja","予定の確認です。");
+   truth(grouped.warning().contains("HTTP 429")&&grouped.directCount==1&&requests[0]==2);
+ }
+ System.out.println("PASS Gemini native 12:1 ordering, malformed numbering, 429 fallback");
  OnlineTranslator net=new OnlineTranslator(1,"test","",0,java.util.Collections.emptyMap(),()->false);
  net.transport=(url,auth,body)->{
    org.json.JSONObject obj=new org.json.JSONObject(body);

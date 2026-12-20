@@ -5,7 +5,7 @@ import static kr.moa.cine.Subs.*;
 final class Speech {
     String previous="";
     long end=-1;
-    int repeats;
+
     static int length(String s){return s.codePointCount(0,s.length());}
     static int at(String s,int index){return s.offsetByCodePoints(0,index);}
     static boolean east(int c){
@@ -56,15 +56,11 @@ final class Speech {
         if("ja".equals(lang))s=Japanese.normalize(s);
         long delta=a-end;
         if(end>=0&&delta>=-550&&delta<=350&&!previous.isEmpty()){
-            if(previous.equals(s)){
-                if(rows.isEmpty()||delta<0||++repeats>=2||s.matches(".*(ご視聴ありがとうございました|チャンネル登録).*"))return;
-            }else{
-                repeats=0;
-                if(rows.isEmpty()||delta<0||!Sentences.terminal(previous))
-                    s=trimOverlap(previous,s,rows.isEmpty(),delta<0);
-            }
+            if(previous.equals(s))return;
+            if(rows.isEmpty()||delta<0||!Sentences.terminal(previous))
+                s=trimOverlap(previous,s,rows.isEmpty(),delta<0);
             a=Math.max(a,end);
-        }else repeats=0;
+        }
         if(s.isEmpty()||b<=a)return;
         end=b;previous=s;
         // Preserve original time anchors until sentence reconstruction and translation.

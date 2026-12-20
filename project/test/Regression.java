@@ -11,6 +11,13 @@ public class Regression {
         check(DecodePolicy.check("何ですか","뭐예요カ",0).equals("kana"));
         check(DecodePolicy.check("駅","駅",0).equals("unchanged"));
         check(DecodePolicy.check("駅","기차역입니다",0).equals("length_ratio"));
+        Speech unique=new Speech();
+        ArrayList<Cue> nearby=new ArrayList<>();
+        unique.add(nearby,"ja",0,1000,"そうです。");
+        unique.add(nearby,"ja",1350,1600,"そうです。");
+        check(nearby.size()==1);
+        unique.add(nearby,"ja",2200,2800,"そうです。");
+        check(nearby.size()==2);
         DecodePolicy dp=new DecodePolicy();
         for(int n=0;n<5;n++)dp.ids[n]=2+n%3;
         java.nio.FloatBuffer logits=java.nio.FloatBuffer.wrap(new float[]{0,1,4,5,10,2});

@@ -19,19 +19,22 @@ final class OnlineKey {
         return gen.generateKey();
     }
     static synchronized void clear(SharedPreferences p){
-        p.edit().putBoolean("online19",false).remove("onlineSecret").remove("onlineIV").remove("project19").remove("provider19").apply();
+        p.edit().remove("batch192").remove("liveOnline192").putBoolean("online19",false).remove("onlineSecret").remove("onlineIV").remove("project19").remove("provider19").apply();
         openError="";
         try{KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);store.deleteEntry(ALIAS);}catch(Exception ignored){}
     }
-    static synchronized void save(SharedPreferences p,int provider,String secret,String project)throws Exception{
+    static synchronized void save(SharedPreferences p,int provider,String secret,String project,boolean live)throws Exception{
         if(secret.isEmpty()||provider==0&&!project.matches("[a-zA-Z0-9-]+"))throw new IllegalArgumentException();
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
         c.updateAAD((provider+"/"+project).getBytes(UTF_8));
         openError="";
         p.edit().putString("onlineIV",Base64.encodeToString(c.getIV(),2)).putString("onlineSecret",Base64.encodeToString(c.doFinal(secret.getBytes(UTF_8)),2))
-            .putInt("provider19",provider).putString("project19",project).putBoolean("online19",true).apply();
+            .putInt("provider19",provider).putString("project19",project).putBoolean("online19",true).putBoolean("batch192",!live).putBoolean("liveOnline192",live).apply();
     }
-    static synchronized TextTranslator open(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> dict){
+    static boolean enabled(SharedPreferences p,boolean live){
+        return p.getBoolean("online19",false)&&p.getBoolean(live?"liveOnline192":"batch192",!live);
+    }
+    static synchronized OnlineTranslator open(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> dict){
         if(!p.getBoolean("online19",false))return null;
         String stage="keystore";
         try{

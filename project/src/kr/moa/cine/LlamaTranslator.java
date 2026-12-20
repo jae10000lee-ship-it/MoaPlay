@@ -42,12 +42,14 @@ final class LlamaTranslator implements TextTranslator {
     public String reason(){return last;}
     public long setupMillis(){return setup;}
     public String translate(String lang,String text){return translate(lang,text,"");}
+    public int capacity(){return 6;}
     String prompt(String text,String context){
         String terms=Prompts.terms(text,dict);
         String background=context.isEmpty()?"":"[Background Information]\n"+context+"\n\n";
         String task=context.isEmpty()?"Translate the following text into Korean. Note that you MUST ONLY output the translated result without any additional explanation:":
             "Please translate the following text into Korean, taking the provided background information into consideration:";
         if(style>0)task=(style==1?"Use polite everyday Korean. End verbs with 아요, 어요, 해요 or 예요. ":"Use casual Korean between close friends, without honorific endings. ")+"Please translate the following text into Korean"+(context.isEmpty()?"":", taking the provided background information into consideration")+". Note that the translation style must strictly conform to ["+(style==1?"해요체":"반말")+"]:";
+        if(text.startsWith("[1] ")&&text.contains("\n[2] "))task=TextTranslator.RULE+task;
         return "<｜hy_begin▁of▁sentence｜><｜hy_User｜>"+(background+terms+task+"\n\n"+text).replace("<｜hy_","＜hy_")+"<｜hy_Assistant｜>";
     }
     public synchronized String translate(String lang,String text,String context){

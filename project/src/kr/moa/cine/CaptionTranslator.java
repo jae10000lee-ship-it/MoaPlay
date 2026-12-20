@@ -31,21 +31,58 @@ final class CaptionTranslator implements AutoCloseable {
         String v=String.join("\n",history);
         return v.length()>400?v.substring(v.length()-400):v;
     }
+    boolean live;
+    String onlineFailure="";
+    private List<Sentences.Group> windowGroups;
+    private int cursor;
+    private final Map<TextTranslator,Map<Sentences.Group,String>> results=new IdentityHashMap<>();
+    private String fetch(TextTranslator tr,Sentences.Group g,String input)throws Exception{
+        if(live||tr.capacity()<=1)return tr.translate(g.lang,input,context());
+        Map<Sentences.Group,String> cache=results.computeIfAbsent(tr,k->new IdentityHashMap<>());
+        if(!cache.containsKey(g)){
+            List<String> inputs=new ArrayList<>();
+            List<Sentences.Group> keys=new ArrayList<>();
+            int size=0;
+            for(int j=cursor;j<windowGroups.size()&&keys.size()<tr.capacity();j++){
+                Sentences.Group next=windowGroups.get(j);
+                if(!"ja".equals(next.lang))break;
+                if(JaKoPhrases.lookup(next.text,personal,false)!=null)continue;
+                String s=Japanese.translationInput(next.text);
+                if(s.isEmpty())continue;
+                if(tr==llm&&online!=null&&j!=cursor){
+                    Map<Sentences.Group,String> prior=results.get(online);
+                    if(prior==null||!prior.containsKey(next)||prior.get(next)!=null)break;
+                }
+                if(tr==llm&&size+s.length()>200)break;
+                size+=s.length();keys.add(next);inputs.add(s);
+            }
+            if(keys.size()<2)return tr.translate(g.lang,input,context());
+            for(Sentences.Group k:keys)cache.put(k,null);
+            String[] out=tr.batch(inputs,context());
+            if(out!=null&&out.length==keys.size())for(int i=0;i<out.length;i++)cache.put(keys.get(i),out[i]);
+        }
+        return cache.get(g);
+    }
     String attempt(TextTranslator tr,String name,String input,Sentences.Group g,StringBuilder trace){
         if(tr==null||cancel.stopped())return null;
         if(trace.length()>0)trace.append(" > ");
         trace.append(name).append(':');
         try{
-            String v=tr.translate(g.lang,input,context());
+            String v=fetch(tr,g,input);
             boolean empty=v==null||v.trim().isEmpty();
-            trace.append(empty&&"ok".equals(tr.reason())?"empty":tr.reason());
+            String reason=empty&&"ok".equals(tr.reason())?"parse":tr.reason();
+            trace.append(reason);
+            if(tr==online&&empty&&!cancel.stopped()&&!"unavailable".equals(reason)&&!"canceled".equals(reason)){
+                onlineFailure="parse".equals(reason)?"응답 형식 오류":tr.problem();
+                status.set("온라인 "+onlineFailure+" · 기기 번역으로 전환");
+            }
             return empty?null:v.trim().replaceAll("\\s+"," ");
         }catch(Exception|LinkageError|OutOfMemoryError e){trace.append("exception:").append(e.getClass().getSimpleName());return null;}
     }
     final Sentences sentences=new Sentences();
     long latest;
     String llmFailure="";
-    String warning(){return llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지");}
+    String warning(){return (onlineFailure.isEmpty()?"":" · 온라인 "+onlineFailure+" → 기기 번역")+(llmFailure.isEmpty()?"":" · Hy-MT2 로드 실패("+llmFailure+") → "+(directCount>0?"ONNX":backupCount>0?"ML Kit":phraseCount>0?"사전":"원문 유지"));}
     String usage(){
         String model=directCount>0&&backupCount>0?"혼합 ONNX + ML Kit":directCount>0?"ONNX":backupCount>0?"ML Kit":"";
         if(llmCount>0)model="LLM "+llmCount+" "+model;
@@ -62,7 +99,9 @@ final class CaptionTranslator implements AutoCloseable {
         latest=edge;
         ArrayList<Sentences.Group> groups=sentences.collect(rows,lang,edge,last);
         rows.clear();
-        for(Sentences.Group g:groups){
+        windowGroups=groups;results.clear();
+        for(cursor=0;cursor<groups.size();cursor++){
+            Sentences.Group g=groups.get(cursor);
             if(cancel.stopped())break;
             if(target==null||target.equals("auto")||target.equals(g.lang)){
                 history.clear();rows.add(new Cue(g.a,g.b,g.text));continue;
@@ -108,6 +147,7 @@ final class CaptionTranslator implements AutoCloseable {
                 rows.clear();
             }
         }
+        results.clear();windowGroups=null;
         Speech.paginate(rows);
         return sentences.pending==null?edge:sentences.pending.a;
     }

@@ -44,7 +44,11 @@ public final class CaptionService extends Service {
         tr.record=()->settings.getBoolean("diag19",false);
         tr.assist=settings.getBoolean("phrases18",true);
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
-        if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang)))tr.online=OnlineKey.open(settings,cancel,tr.personal);
+        tr.live=live;
+        if(OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
+            tr.online=OnlineKey.open(settings,()->cancel.stopped()||!OnlineKey.enabled(settings,live),tr.personal);
+            if(tr.online==null)tr.onlineFailure="키 오류 · 다시 입력";
+        }
         if(!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))&&"llm".equals(settings.getString("engine18","onnx"))){
             File dir=LlamaPack.directory(context.getNoBackupFilesDir());
             LlamaTranslator local=new LlamaTranslator(dir,settings.getInt("talk18",0),tr.personal,cancel,status);
@@ -222,7 +226,7 @@ public final class CaptionService extends Service {
                     long tick=SystemClock.elapsedRealtime();
                     w.eta=w.estimate.progress(tick,t,w.total,tr.setupMs-setup);
                     setup=tr.setupMs;
-                    w.message=(tr.usage().isEmpty()?"":tr.usage()+" · ")+(w.originals>0?"원문 유지 "+w.originals+"개 · ":"음성 인식 중  ")+(w.total>w.from?w.percent()+"%":clock(t));
+                    w.message=(tr.usage().isEmpty()?"":tr.usage()+" · ")+(w.originals>0?"원문 유지 "+w.originals+"개 · ":"음성 인식 중  ")+(w.total>w.from?w.percent()+"%":clock(t))+tr.warning();
                     long now=SystemClock.elapsedRealtime();
                     try{checkpoint(w,draft);}catch(IOException e){w.message="임시 저장 실패 · 남은 공간 확인";}
                     if(t>w.from || now-lastNotif>2200){lastNotif=now;try{nm.notify(ID,notice(w));}catch(Exception ignored){}}
