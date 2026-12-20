@@ -29,7 +29,7 @@ final class CaptionTranslator implements AutoCloseable {
         return s==null&&memory!=null?memory.recall(text):s;
     }
     TextTranslator online,llm;
-    int onlineCount,llmCount;
+    int onlineCount,llmCount,deepCount;
     java.util.function.BooleanSupplier record=()->false;
     String fileHash="";
     void video(String key,long start){

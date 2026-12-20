@@ -33,7 +33,7 @@ final class Live {
     }
     synchronized void update(long t){clock=t;notifyAll();}
     void updateCounts(CaptionTranslator tr){
-        directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
+        deepCount=tr.deepCount;directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
     }
     volatile boolean paused;
     long lead=Lookahead.LIMIT_MS;
@@ -42,7 +42,7 @@ final class Live {
         while(!retired&&!canceled && pos-clock>=lead&&!paused&&(power==null||!power.isCharging()))try{wait(400);}catch(InterruptedException ex){stop();}
     }
     volatile boolean audioMode;
-    int cloudCount;
+    int cloudCount;volatile int deepCount;
     String fallbackWarning="";
     long resume,length;
     int track;boolean pair;
@@ -197,6 +197,7 @@ final class Live {
                     ui.post(()->{if(!canceled)listener.publish(Live.this,out,edge);});
                 };
                 Scenes scenes=Scenes.open(cache,tr,resume);
+                if(scenes!=null){scenes.clock=()->clock;scenes.retired=()->retired;}
                 Engine recognizer=new Engine(){
                     boolean async(){return true;}
                     String names(){return scenes==null?"":scenes.story.prompt();}

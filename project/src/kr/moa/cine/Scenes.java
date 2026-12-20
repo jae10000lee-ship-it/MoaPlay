@@ -10,6 +10,9 @@ final class Scenes {
     final StoryState story;
     final ArrayList<Cue> carry=new ArrayList<>();
     final TreeMap<Long,String> speakers=new TreeMap<>();
+    java.util.function.LongSupplier clock;
+    java.util.function.BooleanSupplier retired=()->false;
+    final Set<Long> shown=new HashSet<>();
     int who=1;long prev;float pitch;
     static Scenes open(SegmentCache c,CaptionTranslator t,long from){
         if(c==null||!(t.online instanceof OnlineTranslator)||((OnlineTranslator)t.online).provider!=3)return null;
@@ -50,20 +53,30 @@ final class Scenes {
             for(Cue c:send)lines.put(new JSONObject().put("id",c.a).put("s",speaker(c,0)).put("ja",Japanese.translationInput(c.text)));
             for(Cue c:s.after)after.put(new JSONObject().put("s",speaker(c,0)).put("ja",c.text));
             JSONObject body=new JSONObject().put("story",story.confirmed(tr.personal)).put("before",cache.before(s.a,8)).put("lines",lines).put("after",after);
-            JSONObject response=gem.sceneBatch(body);
+            JSONObject response=DeadlineRouter.run(gem,body,send,clock,()->tr.cancel.stopped()||retired.getAsBoolean(),(c,text)->{
+                result.put(c.a,text);
+                boolean deep=gem.peer!=null&&"ok".equals(gem.peer.reason());
+                if(deep){tr.deepCount++;gem.route="DeepL 대신 번역 중";}else tr.directCount++;
+                cache.put(c.a,c.b,c.text,text,speaker(c,0),deep?"DeepL":"ONNX",1);
+                if(clock!=null&&tr.partial!=null){
+                    ArrayList<Cue> draft=new ArrayList<>();draft.add(new Cue(c.a,c.b,text,c.text));Speech.paginate(draft);
+                    shown.add(c.a);tr.partial.publish(draft,c.b);
+                }
+            },tr.primary);
             if(response!=null){
                 answer=OnlineTranslator.accept(response,lines);
                 story.merge(response.optJSONObject("story"));cache.story(story.data.toString());
                 tr.onlineFailure="";
             }else{tr.onlineFailure=gem.problem();tr.onlineName="Gemini";}
         }catch(Exception ignored){tr.onlineFailure="장면 응답 확인 필요";}
-        gem.advance(s.b);
+        gem.advance(s.b);if(retired.getAsBoolean()&&answer.isEmpty())return;
         for(Cue c:all){
             String k=SubtitleTimeline.key(c.text);
             Cue first=unique.get(k);String ko=result.get(c.a);
             boolean confirmed=false;
-            if(ko==null&&first!=null){
-                ko=answer.get(first.a);confirmed=ko!=null;
+            if(first!=null){
+                if(answer.containsKey(first.a)){ko=answer.get(first.a);confirmed=true;}
+                else if(ko==null)ko=result.get(first.a);
                 if(!confirmed&&first==c&&c.a>=s.a&&!answer.isEmpty())carry.add(c);
             }
             if(ko==null&&first!=null){
@@ -73,7 +86,7 @@ final class Scenes {
             if(ko==null){ko=c.text;tr.originals++;}
             if(confirmed)tr.onlineCount++;
             cache.put(c.a,c.b,c.text,ko,speaker(c,0),confirmed?"Gemini":"draft",confirmed?2:1);
-            SubtitleTimeline.merge(out,Collections.singletonList(new Cue(c.a,c.b,ko,c.text)));
+            if(clock==null||DeadlineRouter.replace(c.a,clock.getAsLong(),shown.contains(c.a)))SubtitleTimeline.merge(out,Collections.singletonList(new Cue(c.a,c.b,ko,c.text)));
         }
     }
 }

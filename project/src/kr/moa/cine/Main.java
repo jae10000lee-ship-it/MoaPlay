@@ -365,7 +365,7 @@ public final class Main extends Ui implements Live.Listener {
             String result=out==null?tr.problem()+(tr.detail.isEmpty()?"":" · "+tr.detail):
                 out.matches("(?s).*[가-힣].*")?"연결 성공 · こんにちは → "+out.replace(tr.key,"***"):"연결됨 · 한국어 응답 확인 필요";
             tr.close();
-            h.post(()->{if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setTitle("연결 테스트").setMessage(info+"\n"+result).setPositiveButton("확인",null).show();});
+            h.post(()->{if(!isFinishing()&&!isDestroyed())new AlertDialog.Builder(this).setTitle("연결 테스트").setMessage(info+"\n"+result+(tr.provider==3?"\n결제 등급(무료/유료)은 Google AI Studio API 키 화면에서 확인하세요.":"")).setPositiveButton("확인",null).show();});
         },"moa-test").start();
     }
     void onlineSetup(boolean realtime,Runnable changed){

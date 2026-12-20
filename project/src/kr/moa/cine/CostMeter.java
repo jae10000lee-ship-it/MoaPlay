@@ -62,6 +62,7 @@ final class CostMeter {
                 else{
                     double cost=0;
                     for(int k=0;k<4;k++)cost+=counts[k]*price[k]/1000000;
+                    if(model.startsWith("gemini-"))Limits.charge(store,cost);
                     row.put("usd",row.optDouble("usd",0)+cost);
                 }
                 root.put(model,row);store.put(name,root.toString());
