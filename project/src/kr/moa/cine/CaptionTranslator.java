@@ -82,6 +82,9 @@ final class CaptionTranslator implements AutoCloseable {
             boolean empty=v==null||v.trim().isEmpty();
             String reason=empty&&"ok".equals(tr.reason())?"parse":tr.reason();
             trace.append(reason);
+            if(tr==online&&!empty&&"ok".equals(reason)&&!onlineFailure.isEmpty()){
+                onlineFailure="";alternative="";status.set("온라인 "+onlineName+" 연결 복구");
+            }
             if(tr==online&&empty&&!cancel.stopped()&&!"unavailable".equals(reason)&&!"canceled".equals(reason)){
                 onlineFailure="parse".equals(reason)?"응답 형식 오류":tr.problem();
                 status.set(issue()+" · 기기 번역으로 전환");

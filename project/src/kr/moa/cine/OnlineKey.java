@@ -19,19 +19,29 @@ final class OnlineKey {
         return gen.generateKey();
     }
     static synchronized void clear(SharedPreferences p){
-        p.edit().remove("batch192").remove("liveOnline192").putBoolean("online19",false).remove("onlineSecret").remove("onlineIV").remove("project19").remove("provider19").apply();
+        p.edit().remove("liveGenAi194").remove("batch192").remove("liveOnline192").putBoolean("online19",false).remove("onlineSecret").remove("onlineIV").remove("project19").remove("provider19").apply();
         openError="";
         try{KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);store.deleteEntry(ALIAS);}catch(Exception ignored){}
     }
     static synchronized void save(SharedPreferences p,int provider,String secret,String project,boolean live)throws Exception{
+        write(p,provider,secret,project,live,false);
+    }
+    static synchronized void changeModel(SharedPreferences p,String id)throws Exception{
+        OnlineTranslator.endpoint(id);
+        try(OnlineTranslator tr=open(p,()->false,java.util.Collections.emptyMap())){
+            if(tr==null||tr.provider!=3)throw new IllegalStateException();
+            write(p,3,tr.key,id,false,true);
+        }
+    }
+    private static void write(SharedPreferences p,int provider,String secret,String project,boolean live,boolean modelOnly)throws Exception{
         if(secret.isEmpty()||provider==0&&!project.matches("[a-zA-Z0-9-]+"))throw new IllegalArgumentException();
         Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());
         c.updateAAD((provider+"/"+project).getBytes(UTF_8));
         openError="";
         boolean batchEnabled=enabled(p,false);
         boolean liveEnabled=enabled(p,true);
-        if(live)liveEnabled=true;else batchEnabled=true;
-        p.edit().putString("onlineIV",Base64.encodeToString(c.getIV(),2)).putString("onlineSecret",Base64.encodeToString(c.doFinal(secret.getBytes(UTF_8)),2))
+        if(!modelOnly){if(live)liveEnabled=true;else batchEnabled=true;}
+        p.edit().putBoolean("liveGenAi194",modelOnly&&p.getBoolean("liveGenAi194",false)).putString("onlineIV",Base64.encodeToString(c.getIV(),2)).putString("onlineSecret",Base64.encodeToString(c.doFinal(secret.getBytes(UTF_8)),2))
             .putInt("provider19",provider).putString("project19",project).putBoolean("online19",true).putBoolean("batch192",batchEnabled).putBoolean("liveOnline192",liveEnabled).apply();
     }
     static boolean enabled(SharedPreferences p,boolean live){

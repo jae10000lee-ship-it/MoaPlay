@@ -33,20 +33,79 @@ final class Live {
     }
     synchronized void update(long t){clock=t;notifyAll();}
     void updateCounts(CaptionTranslator tr){
-        directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=tr.warning();onlineCount=tr.onlineCount;
+        directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
     }
     synchronized void pace(long pos){
         while(!canceled && pos-clock>=16000)try{wait(400);}catch(InterruptedException ex){stop();}
     }
-    void start(Context context,Uri uri,String lang,String target,int model,int track,Listener listener){
+    volatile boolean audioMode;
+    int cloudCount;
+    String fallbackWarning="";
+    long resume;
+    static boolean audioEnabled(android.content.SharedPreferences p,String lang,String target){
+        return "ja".equals(lang)&&"ko".equals(target)&&OnlineKey.enabled(p,true)
+            &&p.getInt("provider19",-1)==3&&p.getBoolean("liveGenAi194",false);
+    }
+    synchronized boolean enter(){
+        if(canceled)return false;
+        Engine.interruptLive(false);inside=true;return true;
+    }
+    int audio(Context app,Uri uri,int track,Listener listener)throws Exception{
+        android.content.SharedPreferences settings=app.getSharedPreferences("moa",Context.MODE_PRIVATE);
+        Map<String,String> terms=Collections.emptyMap();
+        try{terms=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
+        try(OnlineTranslator client=OnlineKey.open(settings,()->canceled||!audioEnabled(settings,"ja","ko"),terms)){
+            if(client==null||client.provider!=3){fallbackWarning="Gemini 키 확인 필요";return -1;}
+            audioMode=true;
+            phase="Gemini 음성 직접 번역";
+            try(ParcelFileDescriptor fd=CaptionService.openSource(app,uri)){
+                GeminiStream stream=new GeminiStream(client,from,(rows,edge)->{
+                    if(canceled)return;
+                    if(!rows.isEmpty())onlineCount=++cloudCount;
+                    usage=client.modelUsed;
+                    ui.post(()->{if(!canceled)listener.publish(this,rows,edge);});
+                    synchronized(this){
+                        while(!canceled&&!client.cancel.stopped()&&edge-clock>=4000)
+                            try{wait(250);}catch(InterruptedException e){stop();}
+                    }
+                });
+                if(!enter())return 1;
+                int rc=stream.analyze(fd.getFd(),"gemini-ja","live/ja",track,from,0,false);
+                if(canceled||!stream.fallback)return rc;
+                resume=stream.resume;
+                fallbackWarning=client.cancel.stopped()?"Gemini 음성 전송 중지":
+                    "Gemini "+client.problem()+(client.transportFailures>=2?" · 연속 "+client.transportFailures+"회 실패":"");
+                return -1;
+            }
+        }
+    }
+    void start(Context context,Uri uri,String lang,String target,int selected,int track,Listener listener){
+        resume=from;
+        audioMode=audioEnabled(context.getSharedPreferences("moa",Context.MODE_PRIVATE),lang,target);
         japanese="ja".equals(lang);
         queue.execute(()->{
             if(canceled)return;
             int rc=7;
             Context app=context.getApplicationContext();
+            boolean localOnly=audioMode;
+            if(audioMode){
+                try{rc=audio(app,uri,track,listener);}
+                catch(Exception|LinkageError e){rc=7;warning="Gemini 음성 처리 오류";}
+                if(rc!=-1||canceled){
+                    synchronized(this){inside=false;}
+                    final int result=rc;
+                    ui.post(()->{if(!canceled)listener.complete(this,result);});return;
+                }
+                audioMode=false;
+            }
+            int model=localOnly?(SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir()))?3:0):selected;
+            if(localOnly){
+                fallbackWarning+=" → "+(model==3?"SenseVoice":"Base")+" 기기 번역";
+                warning=fallbackWarning;phase="기기 번역 전환 중";usage="";
+            }
             try(ParcelFileDescriptor fd=CaptionService.openSource(context,uri);
                 SenseVoice sense=model==3?SenseVoice.open(app.getNoBackupFilesDir(),msg->phase=msg,()->canceled):null;
-                CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled)){
+                CaptionTranslator tr=CaptionService.translator(context,lang,target,true,msg->phase=msg,()->canceled,localOnly)){
                 tr.fileHash=id(uri.toString()).substring(0,8);
                 String path=sense!=null?"sense-ja":(model!=0?SmallModel.at(model).get(context,msg->phase=msg,()->canceled):CaptionService.model(context)).getAbsolutePath();
                 phase="인식 중";
@@ -90,8 +149,8 @@ final class Live {
                         pace(ready);
                     }
                 };
-                synchronized(this){if(canceled)return;Engine.interruptLive(false);inside=true;}
-                rc=recognizer.transcribe(fd.getFd(),path,"live/"+lang,track,from,0,false,()->tr.sentences.pending==null?0:tr.latest);
+                if(!enter())return;
+                rc=recognizer.transcribe(fd.getFd(),path,"live/"+lang,track,resume,0,false,()->tr.sentences.pending==null?0:tr.latest);
             }catch(Throwable ex){android.util.Log.e("MoaPlay","Live captions",ex);}
             finally{synchronized(this){inside=false;}}
             final int result=(model==3?!SenseVoice.ready(SenseVoice.dir(app.getNoBackupFilesDir())):model!=0&&!SmallModel.at(model).ready(context))?10:rc;

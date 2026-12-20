@@ -5,7 +5,7 @@
 https://huggingface.co/FunAudioLLM/SenseVoiceSmall
 https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07
 https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
-온라인 번역은 기본 꺼짐입니다. 직접 동의한 경우 Google Cloud v3에는 자막 문장만, DeepL에는 문장과 문맥, GPT·Gemini에는 문장·문맥·관련 용어·말투를 전송합니다. 음성, 영상, 파일명, URI는 보내지 않습니다.
+온라인 번역은 기본 꺼짐입니다. 직접 동의한 경우 Google Cloud v3에는 자막 문장만, DeepL에는 문장과 문맥, GPT·Gemini에는 문장·문맥·관련 용어·말투를 전송합니다. 실시간 Gemini 음성 직접 번역에 별도 동의한 경우에만 영상의 음성도 3.5~4초씩 전송합니다. 영상 화면, 파일명, URI는 보내지 않습니다.
 번역 진단 기록은 기본 꺼짐이며 켜면 실시간·전체·미리보기를 포함합니다.
 선택 다운로드 음성 모델 Kotoba-Whisper v2.0 Q5_0 (Kotoba Technologies, Apache-2.0)
 https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0-ggml/tree/e3a0cf6a62b95911703cfb97d819292e058f12c3
@@ -16,7 +16,7 @@ https://www.apache.org/licenses/LICENSE-2.0
 llama.cpp 및 ggml (MIT), 라이선스 전문은 SDK-LICENSES.txt에 있습니다.
 https://github.com/ggml-org/llama.cpp/tree/7b923e60af99239b876f33c192b736623ab573cf
 
-온라인 번역을 직접 켠 경우에 한해 자막 문장만 전송합니다. 문맥과 일치하는 용어가 포함될 수 있습니다. 선택한 제공자의 약관과 요금이 적용됩니다.
+일반 온라인 번역은 직접 켠 경우에만 자막 텍스트를 전송합니다. 문맥과 일치하는 용어가 포함될 수 있습니다. 선택한 제공자의 약관과 요금이 적용됩니다.
 기기에서 음성 인식과 ONNX 또는 Google ML Kit 번역을 수행합니다. 광고 SDK는 없습니다. 인터넷 권한은 모델 및 언어팩 다운로드와 SDK 통신에 사용됩니다. SDK가 진단 데이터를 전송할 수 있습니다.
 
 Japanese → Korean optional resources

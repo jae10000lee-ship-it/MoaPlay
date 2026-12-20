@@ -27,6 +27,9 @@ public final class CaptionService extends Service {
         return ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
     }
     static CaptionTranslator translator(Context context,String lang,String target,boolean live,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel){
+        return translator(context,lang,target,live,status,cancel,false);
+    }
+    static CaptionTranslator translator(Context context,String lang,String target,boolean live,CaptionTranslator.Status status,CaptionTranslator.Cancel cancel,boolean localOnly){
         SharedPreferences settings=context.getSharedPreferences("moa",MODE_PRIVATE);
         boolean llmPrimary=!live&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))
             &&"llm".equals(settings.getString("engine18","onnx"))&&LlamaPack.ready(LlamaPack.directory(context.getNoBackupFilesDir()));
@@ -52,8 +55,10 @@ public final class CaptionService extends Service {
         tr.assist=settings.getBoolean("phrases18",true);
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
         tr.live=live;
-        if(OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
-            tr.online=OnlineKey.open(settings,()->cancel.stopped()||!OnlineKey.enabled(settings,live),tr.personal);
+        if(!localOnly&&OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
+            OnlineTranslator client=OnlineKey.open(settings,()->cancel.stopped()||!OnlineKey.enabled(settings,live),tr.personal);
+            if(client!=null)client.batchMode=!live;
+            tr.online=client;
             tr.onlineName=OnlineTranslator.NAMES[settings.getInt("provider19",0)];
             if(tr.online==null)tr.onlineFailure="키 오류 · 다시 입력";
         }

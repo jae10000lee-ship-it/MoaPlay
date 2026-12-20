@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as temp:
  TranslationLog.init(new java.io.File(TranslatorCheck.class.getProtectionDomain().getCodeSource().getLocation().toURI()));
  OnlineTranslator gem=new OnlineTranslator(3,"mock-secret","gemini-flash-latest",0,java.util.Collections.emptyMap(),()->false);
  int[] requests={0};
- gem.transport=(url,auth,body)->{
+ gem.transport=(url,auth,body,timeoutMs)->{
    requests[0]++;
    truth(url.endsWith("/gemini-flash-latest:generateContent")&&auth.equals("mock-secret")&&!body.contains(auth)&&!url.contains(auth));
    String prompt=new org.json.JSONObject(body).getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text");
@@ -70,20 +70,24 @@ with tempfile.TemporaryDirectory() as temp:
    truth(TextTranslator.parse("[1] 하나"+(char)10+"[1] 둘",2)==null);
    truth(TextTranslator.parse("[1] 하나",2)==null);
    grouped.live=true;
-   gem.transport=(url,auth,body)->{requests[0]++;throw new OnlineTranslator.HttpStatus(429);};
+   gem.transport=(url,auth,body,timeoutMs)->{requests[0]++;throw new OnlineTranslator.HttpStatus(429);};
    use(grouped,"ja","予定の確認です。");
    truth(grouped.progress("처리 중").contains("Gemini 실패(HTTP 429")&&grouped.progress("처리 중").endsWith("ONNX 대체 중"));
    truth(grouped.warning().contains("HTTP 429")&&grouped.directCount==1&&requests[0]==2);
+   gem.retry=0;
+   gem.transport=(url,auth,body,ms)->new org.json.JSONObject().put("candidates",new org.json.JSONArray().put(new org.json.JSONObject().put("content",OnlineTranslator.parts("복구 확인")))).toString();
+   use(grouped,"ja","もう一度確認です。");
+   truth(grouped.warning().isEmpty()&&grouped.onlineCount==13);
  }
  System.out.println("PASS Gemini native 12:1 ordering, malformed numbering, 429 fallback");
  OnlineTranslator net=new OnlineTranslator(1,"test","",0,java.util.Collections.emptyMap(),()->false);
- net.transport=(url,auth,body)->{
+ net.transport=(url,auth,body,timeoutMs)->{
    org.json.JSONObject obj=new org.json.JSONObject(body);
    truth(obj.length()==4&&obj.getJSONArray("text").getString(0).equals("今")&&obj.getString("context").equals("前")&&!body.contains("test"));
    return new org.json.JSONObject().put("translations",new org.json.JSONArray().put(new org.json.JSONObject().put("text","지금"))).toString();
  };
  truth("지금".equals(net.translate("ja","今","前")));
- net.transport=(url,auth,body)->{throw new java.net.SocketTimeoutException();};
+ net.transport=(url,auth,body,timeoutMs)->{throw new java.net.SocketTimeoutException();};
  try(CaptionTranslator routed=new CaptionTranslator("ko",m->{},()->false,new Primary(),new Primary())){
     routed.record=()->true;routed.online=net;routed.llm=new Primary();
     truth(use(routed,"ja","最初の発話").equals("직접 번역")&&routed.llmCount==1&&routed.onlineCount==0);
@@ -95,7 +99,7 @@ with tempfile.TemporaryDirectory() as temp:
  truth(dp.pick(java.nio.FloatBuffer.wrap(new float[]{0,10,3}),3,20)==1);
  int[] calls={0};
  OnlineTranslator auth=new OnlineTranslator(1,"private","",0,java.util.Collections.emptyMap(),()->false);
- auth.transport=(url,secret,body)->{calls[0]++;throw new OnlineTranslator.HttpStatus(401);};
+ auth.transport=(url,secret,body,timeoutMs)->{calls[0]++;throw new OnlineTranslator.HttpStatus(401);};
  try(CaptionTranslator route=new CaptionTranslator("ko",m->{},()->false,new Primary(),new Primary())){
    route.record=()->true;route.online=auth;use(route,"ja","明日の予定");truth(auth.reason().equals("http_401"));
    use(route,"ja","今の時間");truth(calls[0]==1&&route.directCount==2);
