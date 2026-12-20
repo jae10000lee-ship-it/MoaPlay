@@ -179,7 +179,7 @@ final class OnlineTranslator implements TextTranslator {
     }
     JSONObject request(String url,String auth,JSONObject body,int timeout)throws Exception{
         resolved="";thoughts=httpCode=switchCode=0;tempSwitched=modelChanged=false;
-        boolean audio=body.optJSONObject("generationConfig")!=null;
+        boolean audio=body.optJSONObject("generationConfig")!=null;boolean scene=timeout==20000;
         boolean switched=false,limited=false;
         boolean probe=openUntil!=0;
         modelUsed=provider==3?(testOnly?preferred():pickModel("")):modelId();
@@ -187,7 +187,7 @@ final class OnlineTranslator implements TextTranslator {
             checkCanceled();
             if(provider==3){
                 url=endpoint(modelUsed);
-                body.put("generationConfig",config(modelUsed,audio,audio?audioSchema():null));
+                body.put("generationConfig",config(modelUsed,scene||audio,scene?StoryState.schema(audio):audio?audioSchema():null));
             }
             try{
                 String raw=provider==1?deepCall("translate",body.toString(),timeout):transport.post(url,auth,body.toString(),timeout);httpCode=200;JSONObject response=new JSONObject(raw);
@@ -502,6 +502,28 @@ final class OnlineTranslator implements TextTranslator {
             quotaOrBusy=last.equals("http_429")||last.equals("http_503");
             if(!disabled&&++transportFailures>=3)openUntil=System.nanoTime()+60000000000L;
             if(last.equals("http_429"))retry=System.nanoTime()+30000000000L;
+    }
+    static Map<Long,String> accept(JSONObject response,JSONArray requested)throws JSONException{
+        Set<Long> ids=new HashSet<>();
+        for(int i=0;i<requested.length();i++)ids.add(requested.getJSONObject(i).getLong("id"));
+        Map<Long,String> result=new HashMap<>();
+        JSONArray lines=response.getJSONArray("lines");
+        for(int i=0;i<lines.length();i++){
+            JSONObject line=lines.optJSONObject(i);if(line==null)continue;
+            long id=line.optLong("id",-1);String ko=line.optString("ko","").trim();
+            if(ids.contains(id)&&!ko.isEmpty()&&!ko.equals("null")&&ko.length()<1200)result.put(id,ko);
+        }
+        return result;
+    }
+    JSONObject sceneBatch(JSONObject payload){
+        if(blocked()||cancel.stopped())return null;
+        try{
+            String text=payload.toString();
+            JSONObject body=new JSONObject().put("systemInstruction",parts(Prompts.scene()+Prompts.style(style)+Prompts.terms(payload.getJSONArray("lines").toString(),terms)))
+                .put("contents",new JSONArray().put(parts(text)));
+            JSONObject out=new JSONObject(responseText(request("",key,body,20000)));
+            out.getJSONArray("lines");success();return out;
+        }catch(Exception e){failed(e);return null;}
     }
     static JSONObject parts(String text)throws JSONException{
         return new JSONObject().put("parts",new JSONArray().put(new JSONObject().put("text",text)));

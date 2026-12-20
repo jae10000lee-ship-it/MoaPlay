@@ -85,7 +85,7 @@ public final class Main extends Ui implements Live.Listener {
                 long pos=player.getTime(),len=player.getLength();
                 if(pos>=0)position=pos;
                 if(live!=null){
-                    live.update(position);liveUI();
+                    live.paused=!waiting&&!player.isPlaying();live.update(position);liveUI();
                     if(waitSync&&!live.done&&!waiting&&position>=live.until&&player.isPlaying()&&(duration<=0||position<duration-180)){
                         waiting=true;player.pause();liveUI();info("다음 자막 준비 중");
                     }

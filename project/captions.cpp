@@ -57,7 +57,7 @@ static string cachedPath;
 struct Job {
     Reader input;
     JNIEnv *env; jobject target;
-    jmethodID progress,caption,detected;
+    jmethodID progress,caption,detected,pitch,names;
     AVIOContext *io=nullptr;
     AVFormatContext *fmt=nullptr;
     AVCodecContext *dec=nullptr;
@@ -83,6 +83,8 @@ struct Job {
     vector<float> pcm;
     Job(JNIEnv *e,jobject o,int fd):input(fd),env(e),target(o){
         jclass cls=env->GetObjectClass(o);
+        pitch=env->GetMethodID(cls,"pitch","(F)V");
+        names=env->GetMethodID(cls,"names","()Ljava/lang/String;");
         detected=env->GetMethodID(cls,"onLanguage","(Ljava/lang/String;)V");
         progress=env->GetMethodID(cls,"onProgress","(JJ)V");
         caption=env->GetMethodID(cls,"onText","(JJ[B)V");
@@ -173,6 +175,19 @@ struct Job {
         if(canceled)return 1;
         double energy=0;
         for(int i=0;i<n;i+=4)energy+=pcm[i]*pcm[i];
+        if(energy>0.001 && n>=1600 && !gemini){
+            double sum=0;int count=0;
+            for(int j=0;j+960<n;j+=3200){
+                double best=0.55;int period=0;
+                for(int lag=48;lag<=200;lag+=2){
+                    double x=0,y=0,z=0;
+                    for(int i=j;i<j+720;i+=4){double a=pcm[i],b=pcm[i+lag];x+=a*a;y+=b*b;z+=a*b;}
+                    double v=z/sqrt(x*y+1e-10);if(v>best && x>0.002){best=v;period=lag;}
+                }
+                if(period){sum+=16000.0/period;count++;}
+            }
+            env->CallVoidMethod(target,pitch,(jfloat)(count?sum/count:0));
+        }
         int window=n+(overlap?min(8000,(int)pcm.size()-n):0);
         overlap=false;
         if(sense&&n>=4000&&energy*4/n>0.0000005){
@@ -205,6 +220,20 @@ struct Job {
                 prompt=tail;
                 p.initial_prompt=prompt.c_str();
                 p.n_max_text_ctx=48;
+            }
+            if(language=="ja"){
+                auto list=(jstring)env->CallObjectMethod(target,names);
+                if(list){
+                    const char *s=env->GetStringUTFChars(list,nullptr);
+                    if(s && *s){
+                        string hint=s;
+                        vector<whisper_token> ids(48);
+                        while(!hint.empty()&&whisper_tokenize(ctx,hint.c_str(),ids.data(),48)<0)hint.resize(safePrefix(hint,hint.size()-1));
+                        prompt=hint+prompt;p.initial_prompt=prompt.c_str();p.n_max_text_ctx=48;
+                    }
+                    if(s)env->ReleaseStringUTFChars(list,s);
+                    env->DeleteLocalRef(list);
+                }
             }
             tail.clear();
             p.print_progress=false;p.print_realtime=false;p.print_special=false;p.print_timestamps=false;

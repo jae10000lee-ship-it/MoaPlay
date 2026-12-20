@@ -15,12 +15,18 @@ abstract class Engine {
     static native void interruptLive(boolean cancel);
     native int recognizePcm(float[] pcm,String path,long start);
     native int analyze(int fd,String model,String language,int track,long from,long until,boolean careful);
-    // The recognizer may start exactly one window ahead of translation. Deliver every callback
-    // in order on a single consumer, and join it before flushing or releasing the model.
+    float pitch;
+    void pitch(float value){pitch=value;}
+    String names(){return "";}
+    boolean async(){return false;}
+    // ASR only queues immutable callbacks. A single ordered consumer owns translation state.
     private static final class Relay extends Engine {
         final Engine sink;
         final ExecutorService reader=Executors.newSingleThreadExecutor(r->new Thread(r,"Moa-sentences"));
         ArrayList<Runnable> events=new ArrayList<>();
+        void pitch(float value){events.add(()->sink.pitch(value));}
+        String names(){return sink.names();}
+        final java.util.ArrayDeque<Future<?>> queue=new java.util.ArrayDeque<>();
         Future<?> pending;
         Throwable failure;
         byte[] samples(float[] pcm){return sink.samples(pcm);}
@@ -49,19 +55,21 @@ abstract class Engine {
         }
         void dispatch(long pos,long total){
             sink.preview(pos);
-            join();
+            if(!sink.async()||queue.size()>=40){
+                if(!queue.isEmpty()){pending=queue.removeFirst();join();}
+            }
             if(failure!=null)throw new IllegalStateException(failure);
             ArrayList<Runnable> ready=events;
             events=new ArrayList<>();
-            pending=reader.submit(()->{
+            queue.add(reader.submit(()->{
                 for(Runnable e:ready)e.run();
                 sink.onProgress(pos,total);
-            });
+            }));
         }
         void finish(){
             try{
                 if(combine&&edge>previous)dispatch(edge,totalMs);
-                join();
+                while(!queue.isEmpty()){pending=queue.removeFirst();join();}
             }finally{reader.shutdown();}
             if(failure!=null)throw new IllegalStateException(failure);
         }
