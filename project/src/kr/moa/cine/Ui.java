@@ -98,6 +98,7 @@ abstract class Ui extends Activity {
         }
     }
     void toast(String text){Toast.makeText(this,text,Toast.LENGTH_SHORT).show();}
+    int sheets;   // open settings, so changes can take effect once they are closed
     class Sheet {
         final Dialog dia;
         final LinearLayout body;
@@ -119,6 +120,7 @@ abstract class Ui extends Activity {
             pad(b,15,0,0);b.setGravity(CENTER_VERTICAL);put(body,b,MATCH_PARENT,49);gap(body,7);
         }
         void show(){
+            sheets++;dia.setOnDismissListener(x->sheets--);
             dia.show();Window w=dia.getWindow();
             int width=Math.min(d(510),getResources().getDisplayMetrics().widthPixels-d(16));
             w.setLayout(width,WRAP_CONTENT);WindowManager.LayoutParams lp=w.getAttributes();lp.y=d(8);w.setAttributes(lp);
