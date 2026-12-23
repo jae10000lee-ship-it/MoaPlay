@@ -85,10 +85,9 @@ public final class Main extends Ui implements Live.Listener {
                 long pos=player.getTime(),len=player.getLength();
                 if(pos>=0)position=pos;
                 if(live!=null){
-                    live.paused=!waiting&&!player.isPlaying();live.update(position);liveUI();
-                    if(waitSync&&!live.done&&!waiting&&position>=live.until&&player.isPlaying()&&(duration<=0||position<duration-180)){
-                        waiting=true;player.pause();liveUI();info("다음 자막 준비 중");
-                    }
+                    live.paused=!waiting&&!player.isPlaying();live.speed=player.isPlaying()||waiting?Math.max(.5f,SPEEDS[speed]):1;
+                    live.waiting=waiting;live.update(position);liveUI();
+                    pace("다음 자막 준비 중");settingsChanged();
                 }
                 if(len>0)duration=len;
                 positionUI();
@@ -170,7 +169,7 @@ public final class Main extends Ui implements Live.Listener {
             player.setVideoScale(scales[scale]);
             if(loaded && !atEnd && position>0)player.setTime(position);
         }
-        if(waiting&&(live==null||live.done||live.until>position))releaseWait();
+        if(waiting)pace("");
         h.removeCallbacks(refresh);h.post(refresh);bars();
     }
     @Override protected void onPause(){resumed=false;if(live!=null)liveUI();h.removeCallbacks(refresh);remember();super.onPause();}
@@ -535,7 +534,7 @@ public final class Main extends Ui implements Live.Listener {
         });
     }
     String dualNotice(int order){
-        return (order==1?"Gemini 결과가 재생 1.5초 전까지 없거나 오류가 나면 DeepL에 해당 문장을 전송. 서버·설정 오류와 한도 초과, 일시 차단도 포함합니다.":
+        return (order==1?"Gemini 결과가 재생 1.5초 전까지 없으면 곧 나올 문장만 DeepL에 보냅니다. 서버 오류와 분당 한도에도 곧 나올 문장만 보내고, 하루 한도에서는 20초 앞까지 보냅니다.":
             "실시간 텍스트를 DeepL에 보냅니다. 실패하거나 잔량이 5% 미만이면 Gemini에 보냅니다.")+
             " 음성 직접 번역을 별도로 켜면 Gemini가 먼저 처리합니다. 실패 구간은 기기에서 인식한 텍스트만 DeepL로 보냅니다.";
     }
@@ -634,7 +633,7 @@ public final class Main extends Ui implements Live.Listener {
         diag.setChecked(prefs.getBoolean("diag19",false));
         diag.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("diag19",on).apply());
         TranslationLog.init(getFilesDir());
-        sh.desc("기본은 꺼짐입니다. 켜면 실시간·전체·미리보기의 원문과 번역을 기록합니다. 끄더라도 기존 기록은 별도로 지워 주세요. 기기 내부에 최대 2MB까지 보관합니다.");
+        sh.desc("기본은 꺼짐입니다. 켜면 작업 번호, 영상 시간, 사용한 엔진, 결과 코드, 처리 시간과 줄 수만 기록합니다. 대사와 번역문, 키, 파일 이름은 기록하지 않습니다. 이전 버전의 기록에는 대사가 있을 수 있으니 먼저 지워 주세요. 기기 내부에 최대 2MB까지 보관합니다.");
         sh.option("번역 진단 로그 내보내기 (텍스트 공유)",false,()->{
             String data=TranslationLog.dump(200000);
             if(data.isEmpty()){toast("기록이 없습니다.");return;}
@@ -998,7 +997,7 @@ public final class Main extends Ui implements Live.Listener {
             if(first&&openCreate){offerJapanCreate();if(!openCreate)break;}
             if(first&&live!=null){
                 player.setSpuTrack(-1);
-                if(waitSync&&!live.done&&live.until<=position&&resumed){waiting=true;player.pause();liveUI();break;}
+                if(resumed&&(waiting||gate.hold(waitSync,false,live.done,true,position,live.until,duration,SystemClock.uptimeMillis()))){waiting=true;player.pause();liveUI();break;}
             }
             if(!resumed && !isChangingConfigurations())player.pause();else scheduleHide();
             break;
@@ -1042,8 +1041,10 @@ public final class Main extends Ui implements Live.Listener {
         if(!ready)pendingJump=t;else player.setTime(t);
         skipUpdate=SystemClock.uptimeMillis()+440;position=t;
         if(live!=null){
-            if(t<live.from||t>=live.until)restartLive();
-            else{live.update(t);releaseWait();liveUI();}
+            // Keep the job while its recognizer already covers the target: those scenes are on their way.
+            gate.reset();gate.begin(SystemClock.uptimeMillis());
+            if(t<live.from||t>live.heard&&!live.done)restartLive();
+            else{live.update(t);liveUI();}
         }
         positionUI();updateSubtitle();scheduleHide();
     }
@@ -1699,9 +1700,9 @@ public final class Main extends Ui implements Live.Listener {
             drawChip();
             if(live!=null){
                 String mode=prefs.getString("liveMode198","offline");
-                String label198=live.warning.contains("오늘 한도")?live.warning:live.warning.contains("DeepL 대신")?"DeepL 대신 번역 중":
-                    live.warning.contains("DeepL")&&mode.equals("voice")?"기기 인식 + DeepL":mode.equals("offline")?"기기 번역":
-                    Math.max(0,(live.until-position)/1000)+"초 미리 준비 · "+(mode.equals("fast")?"DeepL":"AI");
+                String label198=waiting?"한국어 자막 준비 중":live.warning.contains("오늘 한도")?live.warning:live.warning.contains("DeepL 대신")?"DeepL 대신 번역 중":
+                    live.warning.contains("DeepL")&&mode.equals("voice")?"기기 인식 + DeepL":mode.equals("offline")||!OnlineKey.enabled(prefs,true)?"기기 번역":
+                    Math.max(0,(live.until-position)/1000)+"초 미리 준비 · "+(OnlineKey.primary(prefs,true)==1?"DeepL":OnlineKey.primary(prefs,true)==3?"Gemini":"AI");
                 chip198.setText("● "+(problem.isEmpty()?label198:problem));
             }
         }
@@ -1849,8 +1850,8 @@ public final class Main extends Ui implements Live.Listener {
         int[] lead={Math.max(0,Math.min(2,prefs.getInt("ahead198",90)/30-1))};
         choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"30초","60초","90초"},lead,()->prefs.edit().putInt("ahead198",(lead[0]+1)*30).apply());
         int[] backup={prefs.getBoolean("protect199",false)?1:0};
-        sub.desc("자동 · 음성까지 AI 대체 번역\n기기만 선택하면 Gemini가 늦거나 실패해도 DeepL 크레딧을 쓰지 않습니다. 빠르게 모드에는 적용되지 않습니다.");
-        choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"동의한 DeepL 허용","기기만"},backup,()->prefs.edit().putBoolean("protect199",backup[0]==1).apply());
+        sub.desc("DeepL 크레딧 보호 · 자동과 음성까지 AI에 적용\n쓰지 않음을 고르면 Gemini가 늦거나 실패해도 DeepL 번역을 요청하지 않고 병행 AI나 기기로 번역합니다. 잔량 조회와 연결 테스트는 별도이며 빠르게 모드는 그대로 DeepL을 사용합니다.");
+        choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"늦을 때만 DeepL","DeepL 쓰지 않음"},backup,()->prefs.edit().putBoolean("protect199",backup[0]==1).apply());
         sub.option("Gemini 실시간 모델",false,()->selectGemini(true));
         sub.option("Gemini 일괄 모델",false,()->selectGemini(false));
         sub.option("예산 상한 · 추정치",false,this::budget);
@@ -1861,7 +1862,7 @@ public final class Main extends Ui implements Live.Listener {
         });
         sub.option("원문 함께 보기",dual,this::changeDual);
         sub.option("내 표현 사전",false,()->lexicon(null));
-        sub.option("진단 기록 · 자막 포함",prefs.getBoolean("diag19",false),()->prefs.edit().putBoolean("diag19",!prefs.getBoolean("diag19",false)).apply());
+        sub.option("진단 기록 · 대사 제외",prefs.getBoolean("diag19",false),()->prefs.edit().putBoolean("diag19",!prefs.getBoolean("diag19",false)).apply());
         modelControls(sub,src,dst,model,false,true);
         sub.desc("전문가용 · 실시간 서비스와 병행 순서");
         onlineSwitch(sub,true);onlineActions(sub,true);sub.show();
@@ -1888,12 +1889,16 @@ public final class Main extends Ui implements Live.Listener {
         if(live==null)return;
         Sheet s=new Sheet("실시간 자막 상세");
         s.desc(usage198());
-        if(!live.audioMode)s.desc("Gemini 확정 "+live.gemLines+"줄 · DeepL 지연 대체 "+live.lateLines+"줄 · 오류·한도 대체 "+live.errorLines+"줄");
-        if(!live.lastSwitch.isEmpty())s.desc("최근 대체 이유 · "+live.lastSwitch);
+        s.desc("지금 상태 · "+(live.error199.isEmpty()?live.warning.isEmpty()?"오류 없음":live.warning.replaceFirst("^ · ",""):live.error199));
+        s.desc("이번 재생에서 사용한 양\n"+(live.audioMode?"Gemini 음성 "+live.onlineCount+"구간":"Gemini 확정 "+live.gemLines+"줄 · 요청 "+live.requests+"회 · 재시도 "+live.retries+"회")
+            +"\nDeepL 번역 "+live.deepCount+"줄 · "+live.deepChars+"자"+(live.deepCount>0?" (늦어서 "+live.lateLines+" · 오류·한도 "+live.errorLines+")":"")
+            +(live.replaced>0?"\n이 중 "+live.replaced+"줄은 이후 Gemini 번역으로 바뀜":"")
+            +(live.assistLines>0?"\n병행 AI "+live.assistLines+"줄":"")
+            +"\n저장된 번역 재사용 "+live.cacheLines+"줄 · 기기 "+(live.directCount+live.backupCount)+"줄 (ONNX "+live.directCount+", ML Kit "+live.backupCount+") · 원문 "+live.originalCount+"줄");
+        if(!live.lastSwitch.isEmpty())s.desc("지난 대체 이유 · "+live.lastSwitch+(live.error199.isEmpty()?" (지금은 해결됨)":""));
         s.option("화면 안내 표시 · 위치",false,this::chipSettings);
         s.desc((live.audioMode?"Gemini 음성":liveModel==3?"SenseVoice":liveModel==1?"Small":liveModel==2?"Tiny":"Base")+" · "+live.phase);
-        s.desc("온라인 "+live.onlineCount+" · DeepL 사용 "+live.deepCount+" · ONNX "+live.directCount+" · ML Kit "+live.backupCount+" · 원문 "+live.originalCount);
-        s.desc(live.warning.isEmpty()?"현재 오류 없음":live.warning);s.show();
+        s.show();
     }
     void cards(Sheet sh,boolean realtime,int[] src,int[] dst,int[] model){
         String[] modes=realtime?new String[]{"auto","fast","voice","offline"}:new String[]{"fast","balanced","best"};
@@ -1924,7 +1929,7 @@ public final class Main extends Ui implements Live.Listener {
                 };
                 if(local||prefs.getBoolean(consent,false))apply.run();
                 else confirm(title+" 사용 동의",(voice?"Gemini가 발화 구간의 음성을 직접 듣습니다. ":best?"인식이 모호한 구간의 음성을 Gemini에 보내 재확인할 수 있습니다. ":"")+
-                    (fast?"DeepL에 인식문과 문맥을 전송합니다.":"Gemini에 일본어 대사, 문맥, 화자 추정값, 관련 용어와 말투를 전송합니다.")+
+                    (fast?"DeepL에 인식문과 문맥을 전송합니다.":"Gemini에 대사, 문맥, 화자 추정값, 관련 용어와 말투를 전송합니다.")+
                     (paired?" 지연·한도 또는 오류 시 DeepL에 대상 문장과 문맥을 전송합니다.":"")+" 영상 화면·파일명·URI는 보내지 않습니다. 서비스 요금이 발생할 수 있습니다.","동의하고 선택",apply);
             });
             watchSheet(sh,()->{
@@ -1932,7 +1937,7 @@ public final class Main extends Ui implements Live.Listener {
                 card.setAlpha(ready?1f:0.55f);card.setBackground(box(active?0xff164741:SURF,14));heading.setText((active?"●  ":"○  ")+title);
                 heading.setTextColor(active?MINT:FG);
                 note.setText(local?"기기에서만 번역 · 무료\n속도 ●●●   품질 ●○○":
-                    fast?"DeepL로 바로 번역 · 1시간 약 1.2만 자\n속도 ●●●   품질 ●●○":
+                    fast?"모든 대사를 DeepL로 번역 · 1시간 약 1.2만 자 차감\n속도 ●●●   품질 ●●○":
                     voice?"인식이 어려울 때 Gemini가 직접 듣기 · 데이터 사용 많음\n속도 ●●○   품질 ●●●":
                     best?"Small / Kotoba + Gemini 장면 번역 · 모호한 구간 음성 확인":
                     realtime?"AI가 미리 번역하고 늦으면 "+(OnlineKey.has(prefs,1)&&!prefs.getBoolean("protect199",false)?"DeepL":"기기 번역")+"이 대신해요\n속도 ●●●   품질 ●●●":"기기 인식 + Gemini 장면 번역 · 60분 약 90~150회");
@@ -2100,7 +2105,7 @@ public final class Main extends Ui implements Live.Listener {
         priorLines=cues;priorDelay=delay;priorShow=showSubs;
         priorTrack=loaded?player.getSpuTrack():-1;
         delay=0;
-        restartLive();
+        restartLive();explainFast();foreignConsent(true,CODES[liveLang],CODES[liveTarget],()->{});
     }
     void restartLive(){
         Live previous=live;
@@ -2118,6 +2123,7 @@ public final class Main extends Ui implements Live.Listener {
             }
         }
         if(waitSync&&ready&&player.isPlaying()){waiting=true;player.pause();}
+        gate.reset();gate.begin(SystemClock.uptimeMillis());liveRevision=revision();
         liveUI();refreshRows();info(waiting?"자막 준비 중 · ▶ 영상 먼저 보기":LANG[liveLang]+" 자막 준비 중");
         final Live job=live;
         final int track=index;job.track=index;job.length=duration;
@@ -2137,10 +2143,31 @@ public final class Main extends Ui implements Live.Listener {
     void releaseWait(){
         if(waiting&&resumed){waiting=false;if(ready&&!atEnd&&!player.isPlaying())startPlayback();}
     }
+    final SyncGate gate=new SyncGate();
+    // The only place that pauses for, or resumes after, missing Korean.
+    void pace(String note){
+        if(live==null||live.done){releaseWait();return;}
+        long now=SystemClock.uptimeMillis();
+        if(waiting){
+            if(!gate.release(false,position,live.until,duration,SPEEDS[speed],now))return;
+            releaseWait();liveUI();
+            if(gate.timedOut)info("자막 준비가 늦어 영상을 먼저 재생합니다");
+        }else if(ready&&!atEnd&&gate.hold(waitSync,false,false,player.isPlaying(),position,live.until,duration,now)){
+            waiting=true;player.pause();liveUI();if(!note.isEmpty())info(note);
+        }
+    }
+    String liveRevision="";
+    String revision(){return OnlineKey.enabled(prefs,true)+OnlineKey.revision(prefs)+prefs.getBoolean("voice198",false)+prefs.getBoolean("ok200.lang",false);}
+    // A changed service or a withdrawn consent stops the open client at once. Without a restart the card
+    // would say one thing while the session silently went on with the device model.
+    void settingsChanged(){
+        if(live==null||live.done||sheets>0||liveRevision.equals(revision()))return;
+        restartLive();info("바뀐 번역 설정으로 다시 준비합니다");
+    }
     public void publish(Live job,ArrayList<Cue> lines,long until){
         if(job!=live)return;
-        job.drafts.removeIf(c->c.b<=until);job.until=Math.max(job.until,until);SubtitleTimeline.merge(cues,lines);if(job.originalCount>0&&reported==0){reported=job.originalCount;toast("일부 자막은 번역하지 못해 원문을 표시합니다.");}
-        if(job.until>position)releaseWait();liveUI();refreshRows();
+        job.drafts.removeIf(c->c.b<=until);job.until=Math.max(job.until,until);job.heard=Math.max(job.heard,job.until);SubtitleTimeline.merge(cues,lines);if(job.originalCount>0&&reported==0){reported=job.originalCount;toast("일부 자막은 번역하지 못해 원문을 표시합니다.");}
+        if(waiting)pace("");liveUI();refreshRows();
     }
     public void complete(Live job,int rc){
         if(job!=live)return;
