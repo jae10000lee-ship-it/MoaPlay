@@ -1,0 +1,9 @@
+/build/
+/downloads/
+/tools/
+*.p12
+*.pass
+*.jks
+*.keystore
+*.apk
+.env*
