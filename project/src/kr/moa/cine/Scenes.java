@@ -89,7 +89,7 @@ final class Scenes {
         }
         for(Cue c:s.lines)if(result.containsKey(c.a))show(c,result.get(c.a),open,s.b);
         Map<Long,String> answer=new HashMap<>();
-        String[] by={"Gemini"};
+        String[] by={gem.providerName()};
         List<Cue> send=new ArrayList<>(unique.values());
         long started=Tick.ms();
         if(!send.isEmpty())try{
@@ -165,7 +165,7 @@ final class Scenes {
         }
         return true;
     }
-    private static boolean reply(String name){return "Gemini".equals(name);}
+    private boolean reply(String name){return gem.providerName().equals(name);}
     private String speakerOf(Cue c){return speakers.getOrDefault(c.a,"");}
     private JSONObject line(Cue c)throws JSONException{
         String lang=lang(c);JSONObject o=new JSONObject().put("s",speaker(c,0));

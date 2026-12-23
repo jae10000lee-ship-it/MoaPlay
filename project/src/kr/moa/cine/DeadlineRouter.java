@@ -7,7 +7,7 @@ import static kr.moa.cine.Subs.*;
 /** One scene, one owner thread. Network replies only arrive through the event queue, so a slow DeepL call
  *  never hides a Gemini reply and a seek never waits for a request that is still open. */
 final class DeadlineRouter {
-    static final int GRACE=1200,HOLD=8000,HEDGE=6000,HORIZON=20000,SPACING=4500;
+    static final int GRACE=1200,HOLD=8000,HEDGE=6000,HORIZON=20000,SPACING=4500,GROQ_SPACING=6500;   // Groq allows 10 a minute
     private static ExecutorService pool(int n,String name){
         ThreadPoolExecutor p=new ThreadPoolExecutor(n,n,30,TimeUnit.SECONDS,new LinkedBlockingQueue<>(),
             r->{Thread t=new Thread(r,name);t.setDaemon(true);return t;});
@@ -105,7 +105,7 @@ final class DeadlineRouter {
                     if(e.json!=null){
                         // Gemini is still working: show the helper's lines now and let Gemini confirm them.
                         Map<Long,String> ready=OnlineTranslator.accept(e.json,body.getJSONArray("lines"));
-                        for(Cue c:new ArrayList<>(waiting))if(ready.containsKey(c.a)){waiting.remove(c);sink.draft(c,ready.get(c.a),e.api,"Gemini 지연");}
+                        for(Cue c:new ArrayList<>(waiting))if(ready.containsKey(c.a)){waiting.remove(c);sink.draft(c,ready.get(c.a),e.api,gem.providerName()+" 지연");}
                     }
                 }else if(e!=null){
                     drafting=false;List<Cue> rest=new ArrayList<>();
@@ -126,7 +126,7 @@ final class DeadlineRouter {
 
                 if(!asking&&(tries==0||retryAt>0&&now>=retryAt&&head!=null)){
                     // Stay below the free per-minute limit while there is time to spare.
-                    boolean spaced=gem.sentAt!=0&&now-gem.sentAt<SPACING&&(clock==null?gem.limited:until>15000&&head!=null);
+                    boolean spaced=gem.sentAt!=0&&now-gem.sentAt<(gem.provider==5?GROQ_SPACING:SPACING)&&(clock==null?gem.limited:until>15000&&head!=null);
                     if(!spaced&&open.tryAcquire()){
                         gem.sentAt=now;asking=true;retryAt=0;if(tries++>0)gem.retries++;
                         ask(requests,gem,body,events,left,sink,true);

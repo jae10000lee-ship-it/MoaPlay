@@ -10,7 +10,7 @@ public class Regress {
     static class Net {
         final AtomicInteger gem=new AtomicInteger(),deep=new AtomicInteger(),help=new AtomicInteger();
         final List<String> deepLines=Collections.synchronizedList(new ArrayList<>()),bodies=Collections.synchronizedList(new ArrayList<>());
-        volatile long gemMs=10,left=900000;volatile int code;volatile boolean day,bad,reverse;volatile int limit=99;
+        volatile long gemMs=10,left=900000;volatile int code,helpCode;volatile String helpText="";volatile boolean day,bad,reverse;volatile int limit=99;
     }
     static class Rig implements AutoCloseable {
         final Net net=new Net();final Map<String,String> store=new java.util.concurrent.ConcurrentHashMap<>();
@@ -48,6 +48,7 @@ public class Regress {
                 return LiveSim.answer(reply(parts.getJSONObject(0).getString("text"),"제미"));
             }:(u,k,b,ms)->{
                 net.help.incrementAndGet();net.bodies.add(b);
+                if(net.helpCode!=0){OnlineTranslator.HttpStatus e=new OnlineTranslator.HttpStatus(net.helpCode);e.parse(null,new JSONObject().put("message",net.helpText));throw e;}
                 String user=new JSONObject(b).getJSONArray("messages").getJSONObject(1).getString("content");
                 return new JSONObject().put("choices",new JSONArray().put(new JSONObject().put("message",new JSONObject().put("content",reply(user,"보조"))))).toString();
             };
@@ -291,6 +292,43 @@ public class Regress {
         TESTS.put("Gemini가 정상이면 DeepL 잔량을 상태에 붙이지 않음",()->{
             try(Rig r=new Rig(true)){r.gem.peer.batch("ja",Collections.singletonList("確認です"),"");r.scene(r.lines(30000,3,3000),39000);
                 check(r.gem.notice().isEmpty()&&r.tr.warning().isEmpty(),r.gem.notice());}
+        });
+        TESTS.put("Groq 먼저 모드의 키·동의·대체 순서",()->{
+            SharedPreferences p=new SharedPreferences();
+            for(int n:new int[]{1,3,5})OnlineKey.encrypt(p,n,"mock","").apply();
+            p.edit().putBoolean("online19",true).putBoolean("textLive198",true).putString("liveMode198","groq").putInt("liveService198",5).putBoolean("dualText198",false).apply();
+            OnlineTranslator t=OnlineKey.route(p,true,()->false,new HashMap<>());
+            check(t.provider==5&&t.peer==null&&t.helpers.isEmpty(),"Gemini or DeepL without consent");
+            p.edit().putBoolean("back201",true).apply();t=OnlineKey.route(p,true,()->false,new HashMap<>());
+            check(t.provider==5&&t.peer==null&&t.helpers.size()==1&&t.helpers.get(0).provider==3,"Gemini backup");
+            // Choosing Automatic again keeps Gemini first and needs Groq's own consent.
+            p.edit().putString("liveMode198","auto").putInt("liveService198",3).putBoolean("dualText198",true).putInt("order198",1).apply();
+            t=OnlineKey.route(p,true,()->false,new HashMap<>());check(t.provider==3&&t.peer.provider==1&&t.helpers.isEmpty(),"auto");
+            p.edit().putBoolean("assist200.5",true).apply();t=OnlineKey.route(p,true,()->false,new HashMap<>());
+            check(t.helpers.size()==1&&t.helpers.get(0).provider==5,"Groq helper");
+            OnlineKey.removeKey(p,3);check(!OnlineKey.backed(p),"consent outlived the key");
+        });
+        TESTS.put("Groq 먼저 · 확정과 사용량 표시",()->{
+            try(Rig r=new Rig(true)){
+                r.gem=r.api(5);r.tr.online=r.gem;r.scenes=Scenes.open(r.cache,r.tr,0);
+                r.scenes.clock=()->r.at;r.scene(r.lines(30000,3,3000),39000);
+                check(r.net.help.get()==1&&r.net.gem.get()==0&&r.net.deep.get()==0,"requests");
+                check(r.tr.gemLines==3&&r.tr.assistLines==0,"main lines "+r.tr.gemLines);
+                check(OnlineTranslator.today(r.store.get("chatDay.5"))==1,"today");check(OnlineTranslator.today("20200101:9")==0,"old day");
+            }
+        });
+        TESTS.put("Groq 하루 한도 뒤에는 Gemini가 맡고 다시 묻지 않음",()->{
+            try(Rig r=new Rig(true)){
+                r.gem=r.api(5);r.gem.helpers=Collections.singletonList(r.api(3));r.tr.online=r.gem;r.scenes=Scenes.open(r.cache,r.tr,0);
+                r.scenes.clock=()->r.at;r.net.helpCode=429;r.net.helpText="Rate limit reached on requests per day (RPD): Limit 100, Used 100";
+                for(int i=0;i<3;i++)r.scene(r.lines(30000+i*20000,3,3000),39000+i*20000);
+                check(r.net.help.get()==1,"Groq asked "+r.net.help.get());check(r.net.gem.get()==3,"Gemini "+r.net.gem.get());
+                check(r.net.deep.get()==0&&r.tr.assistLines==9,"lines "+r.tr.assistLines);
+            }
+            try(Rig r=new Rig(true)){
+                OnlineTranslator g=r.api(5);r.net.helpCode=429;r.net.helpText="Rate limit reached on tokens per minute (TPM)";
+                g.sceneBatch(new JSONObject("{lines:[]}"));check(g.last.equals("http_429")&&!r.store.containsKey("chatBlocked.5"),"minute is not a day");
+            }
         });
         TESTS.put("진단 기록에 대사·키·파일 정보 없음",()->{
             java.io.File dir=java.nio.file.Files.createTempDirectory("log").toFile();TranslationLog.init(dir);

@@ -188,6 +188,7 @@ final class OnlineTranslator implements TextTranslator {
     boolean blocked(){
         if(testOnly)return false;
         if(provider==3&&stored("geminiBlockedUntil")>System.currentTimeMillis()){last="daily";return true;}
+        if(chat(provider)&&stored("chatBlocked."+provider)>System.currentTimeMillis()){last="daily";return true;}
         if(Tick.nano()<openUntil){last="circuit";return true;}
         if(disabled||Tick.nano()<retry){last=!disabled&&quotaOrBusy?"http_429":"unavailable";return true;}
         return false;
@@ -210,6 +211,10 @@ final class OnlineTranslator implements TextTranslator {
                 Limits.count(store,modelUsed);count(1,0);
                 body.put("generationConfig",config(modelUsed,scene||audio,scene?StoryState.schema(audio):audio?audioSchema():null));
             }
+            if(chat(provider)){
+                count(1,0);
+                synchronized(usageLock){String k="chatDay."+provider;store.put(k,Limits.day()+":"+(today(store.get(k))+1));}
+            }
             try{
                 String raw=provider==1?deepCall("translate",body.toString(),timeout):transport.post(url,auth,body.toString(),timeout);httpCode=200;JSONObject response=new JSONObject(raw);
                 checkCanceled();
@@ -218,6 +223,7 @@ final class OnlineTranslator implements TextTranslator {
                 JSONObject usage=response.optJSONObject("usageMetadata");
                 if(provider==3&&usage!=null){thoughts=usage.optInt("thoughtsTokenCount");CostMeter.add(usage);if(meter!=null)meter.record(resolved.isEmpty()?modelUsed:resolved,usage,audio);
                     else new CostMeter(store,"tests",0).record(resolved.isEmpty()?modelUsed:resolved,usage,audio);}
+                if(chat(provider))usage=response.optJSONObject("usage");   // OpenAI-style name, never counted before
                 if(chat(provider)&&usage!=null&&meter!=null){
                     JSONObject meta=new JSONObject().put("promptTokenCount",usage.optLong("prompt_tokens")).put("candidatesTokenCount",usage.optLong("completion_tokens"));
                     JSONObject parts=usage.optJSONObject("prompt_tokens_details");
@@ -236,6 +242,10 @@ final class OnlineTranslator implements TextTranslator {
                     String other=dailySwitch?null:lite(modelUsed);
                     if(other==null)throw new Daily();
                     modelUsed=other;dailySwitch=true;continue;
+                }
+                // Groq names a spent daily quota only in the text. Ask again in an hour, not once per scene.
+                if(code==429&&chat(provider)&&msg.matches("(?s).*(per day|\\((rpd|tpd)\\)).*")){
+                    store.put("chatBlocked."+provider,""+(System.currentTimeMillis()+3600000L));throw new Daily();
                 }
                 // Scenes hand the wait to DeadlineRouter, which keeps showing drafts meanwhile.
                 if(code==429&&provider==3&&h.minute&&!limited&&(!scene||audio)){limited=true;pause(Math.max(1000,h.retryAfterMs));continue;}
@@ -350,6 +360,8 @@ final class OnlineTranslator implements TextTranslator {
     }
     static final String[] NAMES={"Google Cloud","DeepL","GPT","Gemini","Perplexity","Groq"};
     static final int[] ASSIST={5,2,4};   // free-tier service first
+    /** "day:count", so one short setting per service never piles up. */
+    static int today(String v){String d=Limits.day()+":";try{return v.startsWith(d)?Integer.parseInt(v.substring(d.length())):0;}catch(NumberFormatException e){return 0;}}
     static boolean chat(int p){return p==2||p==4||p==5;}
     static String chatModel(int p){return p==2?"gpt-4.1-mini":p==4?"perplexity/glm-5.3-flash":"openai/gpt-oss-120b";}
     static String chatUrl(int p){return p==2?"https://api.openai.com/v1/chat/completions":p==4?"https://api.perplexity.ai/orchestrator/v1/chat/completions":"https://api.groq.com/openai/v1/chat/completions";}
@@ -360,7 +372,7 @@ final class OnlineTranslator implements TextTranslator {
         switch("unavailable".equals(last)&&disabled?disabledReason:last){
             case "no_model":return "사용 가능한 Gemini 모델 없음";
             case "budget":return "Gemini 추정 예산 상한 도달";
-            case "daily":return "AI 오늘 한도 · "+new java.text.SimpleDateFormat("HH:mm",Locale.KOREA).format(new Date(tomorrow()))+" 재개";
+            case "daily":if(chat(provider))return providerName()+" 오늘 한도 · 1시간 뒤 다시 확인";return "AI 오늘 한도 · "+new java.text.SimpleDateFormat("HH:mm",Locale.KOREA).format(new Date(tomorrow()))+" 재개";
             case "circuit":return "연속 오류 · 60초 대기";
             case "http_456":return "HTTP 456 한도 초과";
             case "empty_quota":return "잔량 없음";
@@ -391,6 +403,7 @@ final class OnlineTranslator implements TextTranslator {
     void bind(String video,long from){
         meter=new CostMeter(store,video,from);
         if(peer!=null)peer.meter=meter;
+        for(OnlineTranslator t:helpers)t.meter=meter;
     }
     void advance(long edge){if(meter!=null){if(edge!=Long.MAX_VALUE&&edge>meter.edge)Limits.deep(store,0,edge-meter.edge);meter.advance(edge);}}
     static final Object usageLock=new Object();

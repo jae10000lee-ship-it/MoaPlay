@@ -351,7 +351,7 @@ public final class Main extends Ui implements Live.Listener {
         int[] style={prefs.getInt("talk18",0)};
         choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자동","해요체","반말"},style,()->prefs.edit().putInt("talk18",style[0]).apply());
     }
-    static final String[] providers={"Google Cloud v2 / v3","DeepL","GPT · OpenAI","Gemini","Perplexity","GPT-OSS · Groq 무료 등급"};
+    static final String[] providers={"Google Cloud v2 / v3","DeepL","GPT · OpenAI","Gemini","Perplexity","Groq 무료 (GPT-OSS)"};
     void testConnection(OnlineTranslator tr){
         if(tr==null){toast("키를 다시 입력하세요.");return;}
         toast("일본어 예문으로 연결 확인 중");
@@ -405,7 +405,8 @@ public final class Main extends Ui implements Live.Listener {
                     // A second key must not switch the mode the user already chose.
                     if(activate&&!OnlineKey.enabled(prefs,realtime))selectService(realtime,i);
                     else if(activate)toast("키만 저장했습니다 · 지금 모드는 그대로 유지합니다.");
-                    changed.run();testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,i));
+                    changed.run();if(!activate&&i==5&&!OnlineKey.assists(prefs,i))askAssist(i);
+                    testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,i));
                 }catch(Exception e){toast("인증 정보를 저장하지 못했습니다.");}
             };
             dialog.getButton(-3).setOnClickListener(submit);dialog.getButton(-1).setOnClickListener(submit);
@@ -425,10 +426,34 @@ public final class Main extends Ui implements Live.Listener {
         watchSheet(sh,()->{b.setVisibility(OnlineKey.has(prefs,n)?View.VISIBLE:View.GONE);b.setChecked(OnlineKey.assists(prefs,n));});
         b.setOnClickListener(v->{
             if(!b.isChecked()){prefs.edit().putBoolean("assist200."+n,false).apply();return;}
-            b.setChecked(false);
+            b.setChecked(false);askAssist(n);
+        });
+    }
+    // Groq used to be hidden two sheets deep. This row keeps it next to the modes.
+    void groqRow(Sheet sh){
+        TextView row=put(sh.body,btn("",14,FG,SURF,12,()->{
+            if(!OnlineKey.has(prefs,5))keyEditor(true,5,false,()->{});
+            else if(OnlineKey.assists(prefs,5))prefs.edit().putBoolean("assist200.5",false).apply();
+            else askAssist(5);
+        }),MATCH_PARENT,46);
+        TextView info=put(sh.body,txt("",13,SUB,false),MATCH_PARENT,WRAP_CONTENT);
+        watchSheet(sh,()->{
+            boolean has=OnlineKey.has(prefs,5),on=OnlineKey.assists(prefs,5),first="groq".equals(prefs.getString("liveMode198",""));
+            row.setVisibility(first?View.GONE:View.VISIBLE);info.setVisibility(first?View.GONE:View.VISIBLE);
+            row.setText(!has?"Groq 무료 AI 병행 · 키 연결하기  ›":on?"Groq 무료 AI 병행 · 켜짐 ✓":"Groq 무료 AI 병행 · 꺼짐 (눌러서 켜기)");
+            row.setTextColor(on?MINT:FG);
+            info.setText(on?"자동 모드 순서 · "+chain():"켜면 자동 모드에서 Gemini가 늦거나 막힌 장면을 DeepL보다 먼저 맡습니다.");
+        });
+    }
+    String chain(){
+        StringBuilder s=new StringBuilder("Gemini");
+        for(int n:OnlineTranslator.ASSIST)if(OnlineKey.assists(prefs,n))s.append(" → ").append(OnlineTranslator.NAMES[n]);
+        if(OnlineKey.has(prefs,1)&&!prefs.getBoolean("protect199",false))s.append(" → DeepL");
+        return s+" → 기기";
+    }
+    void askAssist(int n){
             confirm(providers[n]+" 병행에 동의하시나요?","Gemini가 늦거나 오류·한도에 걸린 장면의 대사, 앞뒤 문맥, 화자 추정값, 관련 용어와 말투를 "+providers[n]+"에 보냅니다. DeepL보다 먼저 사용하므로 DeepL 크레딧을 아낍니다. 영상 화면·음성·파일명·URI는 보내지 않습니다. "+serviceNote(n),
                 "동의하고 켜기",()->prefs.edit().putBoolean("assist200."+n,true).apply());
-        });
     }
     String providerLabel(boolean live){
         if(OnlineKey.dual(prefs,live))return OnlineKey.primary(prefs,live)==1?"DeepL → Gemini":"Gemini → DeepL";
@@ -1702,7 +1727,7 @@ public final class Main extends Ui implements Live.Listener {
                 String mode=prefs.getString("liveMode198","offline");
                 String label198=waiting?"한국어 자막 준비 중":live.warning.contains("오늘 한도")?live.warning:live.warning.contains("DeepL 대신")?"DeepL 대신 번역 중":
                     live.warning.contains("DeepL")&&mode.equals("voice")?"기기 인식 + DeepL":mode.equals("offline")||!OnlineKey.enabled(prefs,true)?"기기 번역":
-                    Math.max(0,(live.until-position)/1000)+"초 미리 준비 · "+(OnlineKey.primary(prefs,true)==1?"DeepL":OnlineKey.primary(prefs,true)==3?"Gemini":"AI");
+                    Math.max(0,(live.until-position)/1000)+"초 미리 준비 · "+(OnlineKey.primary(prefs,true)==1?"DeepL":OnlineKey.primary(prefs,true)>1?OnlineTranslator.NAMES[OnlineKey.primary(prefs,true)]:"AI");
                 chip198.setText("● "+(problem.isEmpty()?label198:problem));
             }
         }
@@ -1790,12 +1815,13 @@ public final class Main extends Ui implements Live.Listener {
     void selectService(boolean realtime,int n){
         android.content.SharedPreferences.Editor e=prefs.edit().putInt(realtime?"liveService198":"batchService198",n)
             .putBoolean(realtime?"textLive198":"job198",true).putBoolean(realtime?"dualText198":"dualJob198",false);
-        if(realtime)e.putBoolean("voice198",false).putString("liveMode198",n==1?"fast":n==3?"auto":"other");
+        if(realtime)e.putBoolean("voice198",false).putString("liveMode198",n==1?"fast":n==3?"auto":n==5?"groq":"other");
         else e.putString("batchMode198",n==1?"fast":n==3?"balanced":"other");
         e.apply();
     }
     String usage198(){
         String today="오늘 Gemini 요청 "+prefs.getString("gemTotal."+Limits.day(),"0")+"회";
+        if(OnlineKey.has(prefs,5))today+="  |  Groq "+OnlineTranslator.today(prefs.getString("chatDay.5",""))+"회 (무료 하루 100회)";
         if(!OnlineKey.has(prefs,1))return today;
         OnlineTranslator.Store view=new OnlineTranslator.Store(){
             public String get(String k){return prefs.getString(k,"");}
@@ -1808,7 +1834,7 @@ public final class Main extends Ui implements Live.Listener {
     }
     void accounts(boolean realtime,boolean extra){
         Sheet sh=new Sheet(extra?"다른 서비스":"계정 연결");
-        for(int n:extra?new int[]{5,2,4,0}:new int[]{3,1}){
+        for(int n:extra?new int[]{2,4,0}:new int[]{3,5,1}){
             TextView label=put(sh.body,txt("",15,FG,true),MATCH_PARENT,WRAP_CONTENT);
             LinearLayout bar=put(sh.body,row(),MATCH_PARENT,48);
             TextView test=put(bar,btn("테스트",14,MINT,SURF,10,()->testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,n))),0,44,1);
@@ -1822,7 +1848,7 @@ public final class Main extends Ui implements Live.Listener {
             sh.desc(n==3?"무료·유료 등급은 Google AI Studio에서 확인하세요.":n==1?usage198():serviceNote(n));
             if(OnlineTranslator.chat(n))assistSwitch(sh,n);
         }
-        if(!extra)sh.option("다른 서비스 · GPT, Perplexity 병행  ›",false,()->accounts(realtime,true));
+        if(!extra)sh.option("유료 서비스 · GPT, Perplexity 등  ›",false,()->accounts(realtime,true));
         sh.show();
     }
     void budget(){
@@ -1890,10 +1916,10 @@ public final class Main extends Ui implements Live.Listener {
         Sheet s=new Sheet("실시간 자막 상세");
         s.desc(usage198());
         s.desc("지금 상태 · "+(live.error199.isEmpty()?live.warning.isEmpty()?"오류 없음":live.warning.replaceFirst("^ · ",""):live.error199));
-        s.desc("이번 재생에서 사용한 양\n"+(live.audioMode?"Gemini 음성 "+live.onlineCount+"구간":"Gemini 확정 "+live.gemLines+"줄 · 요청 "+live.requests+"회 · 재시도 "+live.retries+"회")
+        s.desc("이번 재생에서 사용한 양\n"+(live.audioMode?"Gemini 음성 "+live.onlineCount+"구간":(OnlineKey.primary(prefs,true)<2?"Gemini":OnlineTranslator.NAMES[OnlineKey.primary(prefs,true)])+" 확정 "+live.gemLines+"줄 · 요청 "+live.requests+"회 · 재시도 "+live.retries+"회")
             +"\nDeepL 번역 "+live.deepCount+"줄 · "+live.deepChars+"자"+(live.deepCount>0?" (늦어서 "+live.lateLines+" · 오류·한도 "+live.errorLines+")":"")
-            +(live.replaced>0?"\n이 중 "+live.replaced+"줄은 이후 Gemini 번역으로 바뀜":"")
-            +(live.assistLines>0?"\n병행 AI "+live.assistLines+"줄":"")
+            +(live.replaced>0?"\n이 중 "+live.replaced+"줄은 이후 AI 번역으로 바뀜":"")
+            +(live.assistLines>0?"\n병행 AI ("+(OnlineKey.primary(prefs,true)==5?"Gemini":chain().replaceAll("^Gemini( → )?|(?:DeepL → )?기기$","").replaceAll(" → $",""))+") "+live.assistLines+"줄":"")
             +"\n저장된 번역 재사용 "+live.cacheLines+"줄 · 기기 "+(live.directCount+live.backupCount)+"줄 (ONNX "+live.directCount+", ML Kit "+live.backupCount+") · 원문 "+live.originalCount+"줄");
         if(!live.lastSwitch.isEmpty())s.desc("지난 대체 이유 · "+live.lastSwitch+(live.error199.isEmpty()?" (지금은 해결됨)":""));
         s.option("화면 안내 표시 · 위치",false,this::chipSettings);
@@ -1901,13 +1927,13 @@ public final class Main extends Ui implements Live.Listener {
         s.show();
     }
     void cards(Sheet sh,boolean realtime,int[] src,int[] dst,int[] model){
-        String[] modes=realtime?new String[]{"auto","fast","voice","offline"}:new String[]{"fast","balanced","best"};
-        String[] labels=realtime?new String[]{"자동 (추천)","빠르게","음성까지 AI","인터넷 없이"}:new String[]{"빠르게","균형 (추천)","최고 품질"};
+        String[] modes=realtime?new String[]{"auto","groq","fast","voice","offline"}:new String[]{"fast","balanced","best"};
+        String[] labels=realtime?new String[]{"자동 · Gemini 먼저 (추천)","Groq 먼저 · 무료","빠르게 · DeepL","음성까지 AI","인터넷 없이"}:new String[]{"빠르게","균형 (추천)","최고 품질"};
         String key=realtime?"liveMode198":"batchMode198";
         for(int i=0;i<modes.length;i++){
             String m=modes[i],title=labels[i];
-            boolean local=m.equals("offline"),fast=m.equals("fast"),voice=m.equals("voice"),best=m.equals("best");
-            int provider=fast?1:3;
+            boolean local=m.equals("offline"),fast=m.equals("fast"),voice=m.equals("voice"),best=m.equals("best"),groq=m.equals("groq");
+            int provider=fast?1:groq?5:3;
             LinearLayout card=put(sh.body,col(),MATCH_PARENT,WRAP_CONTENT);pad(card,14,10,10);
             TextView heading=put(card,one("",16,FG,true),MATCH_PARENT,26);
             TextView note=put(card,txt("",13,SUB,false),MATCH_PARENT,WRAP_CONTENT);
@@ -1916,12 +1942,13 @@ public final class Main extends Ui implements Live.Listener {
                 if(!local&&!OnlineKey.has(prefs,provider)){
                     confirm(providers[provider]+" 키 연결이 필요해요","계정 연결에서 키를 저장하고 이 카드를 선택하세요.","연결하기",()->keyEditor(realtime,provider,false,()->{}));return;
                 }
-                boolean paired=!local&&!fast&&OnlineKey.has(prefs,1);
-                String consent="ok198."+m+"."+paired;
+                boolean paired=!local&&!fast&&!groq&&OnlineKey.has(prefs,1),back=groq&&OnlineKey.has(prefs,3);
+                String consent="ok198."+m+"."+(groq?back:paired);
                 Runnable apply=()->{
                     android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(consent,true).putString(key,m)
                         .putBoolean(realtime?"textLive198":"job198",!local).putInt(realtime?"liveService198":"batchService198",provider)
                         .putBoolean(realtime?"dualText198":"dualJob198",paired);
+                    if(groq)e.putBoolean("back201",back);
                     if(realtime)e.putBoolean("voice198",voice).putInt("order198",fast?0:1);
                     if(!local&&(voice||!Lang.scene(CODES[src[0]],CODES[dst[0]]))){src[0]=3;dst[0]=1;}
                     if(best)model[0]=model[0]==3?3:1;
@@ -1929,7 +1956,7 @@ public final class Main extends Ui implements Live.Listener {
                 };
                 if(local||prefs.getBoolean(consent,false))apply.run();
                 else confirm(title+" 사용 동의",(voice?"Gemini가 발화 구간의 음성을 직접 듣습니다. ":best?"인식이 모호한 구간의 음성을 Gemini에 보내 재확인할 수 있습니다. ":"")+
-                    (fast?"DeepL에 인식문과 문맥을 전송합니다.":"Gemini에 대사, 문맥, 화자 추정값, 관련 용어와 말투를 전송합니다.")+
+                    (fast?"DeepL에 인식문과 문맥을 전송합니다.":(groq?"Groq":"Gemini")+"에 대사, 문맥, 화자 추정값, 관련 용어와 말투를 전송합니다.")+(back?" Groq가 늦거나 한도에 걸린 장면은 같은 내용을 Gemini에 보냅니다.":"")+
                     (paired?" 지연·한도 또는 오류 시 DeepL에 대상 문장과 문맥을 전송합니다.":"")+" 영상 화면·파일명·URI는 보내지 않습니다. 서비스 요금이 발생할 수 있습니다.","동의하고 선택",apply);
             });
             watchSheet(sh,()->{
@@ -1938,10 +1965,12 @@ public final class Main extends Ui implements Live.Listener {
                 heading.setTextColor(active?MINT:FG);
                 note.setText(local?"기기에서만 번역 · 무료\n속도 ●●●   품질 ●○○":
                     fast?"모든 대사를 DeepL로 번역 · 1시간 약 1.2만 자 차감\n속도 ●●●   품질 ●●○":
+                    groq?"Groq가 먼저 번역하고 늦거나 한도에 걸리면 "+(OnlineKey.has(prefs,3)?"Gemini가":"기기 번역이")+" 대신해요 · DeepL 사용 안 함\n무료 하루 100회 · 60분 영상 한 편을 다 채우지 못할 수 있어요":
                     voice?"인식이 어려울 때 Gemini가 직접 듣기 · 데이터 사용 많음\n속도 ●●○   품질 ●●●":
                     best?"Small / Kotoba + Gemini 장면 번역 · 모호한 구간 음성 확인":
-                    realtime?"AI가 미리 번역하고 늦으면 "+(OnlineKey.has(prefs,1)&&!prefs.getBoolean("protect199",false)?"DeepL":"기기 번역")+"이 대신해요\n속도 ●●●   품질 ●●●":"기기 인식 + Gemini 장면 번역 · 60분 약 90~150회");
+                    realtime?"먼저 번역하고 늦으면 다음 순서로 · "+chain()+"\n속도 ●●●   품질 ●●●":"기기 인식 + Gemini 장면 번역 · 60분 약 90~150회");
             });
+            if(realtime&&m.equals("auto")){groqRow(sh);gap(sh.body,7);}
         }
         TextView usage=put(sh.body,txt("",13,MINT,false),MATCH_PARENT,WRAP_CONTENT);watchSheet(sh,()->usage.setText(usage198()));
         LinearLayout buttons=put(sh.body,row(),MATCH_PARENT,50);

@@ -40,7 +40,7 @@ final class Live {
         lateLines=tr.lateLines;errorLines=tr.errorLines;gemLines=tr.gemLines;assistLines=tr.assistLines;cacheLines=tr.cacheLines;replaced=tr.replaced;
         if(tr.online instanceof OnlineTranslator){
             OnlineTranslator a=(OnlineTranslator)tr.online,b=a.peer;
-            requests=(a.provider==3?a.sent:0)+(b!=null&&b.provider==3?b.sent:0);retries=a.retries;
+            requests=(a.provider>=2?a.sent:0)+(b!=null&&b.provider==3?b.sent:0);retries=a.retries;
             deepChars=(a.provider==1?a.sentChars:0)+(b!=null&&b.provider==1?b.sentChars:0);
         }
         if(!tr.lastSwitch.isEmpty())lastSwitch=tr.lastSwitch;

@@ -29,6 +29,8 @@ final class OnlineKey {
     }
     /** Another AI may help Gemini only with its own key and its own consent. */
     static boolean assists(SharedPreferences p,int n){return has(p,n)&&p.getBoolean("assist200."+n,false);}
+    /** Groq first: Gemini covers its small free quota, only after the card's own consent. */
+    static boolean backed(SharedPreferences p){return has(p,3)&&p.getBoolean("back201",false);}
     static int order(SharedPreferences p){return p.getInt("order198",p.getInt("dualLiveOrder197",0))==1?1:0;}
     static void upgrade(SharedPreferences p){
         if(p.contains("liveMode198"))return;
@@ -50,21 +52,21 @@ final class OnlineKey {
         if(primary(p,true)==n)e.putString("liveMode198","offline").putBoolean("textLive198",false).putBoolean("voice198",false);
         if(primary(p,false)==n)e.putBoolean("job198",false);
         if(n==3||n==1)e.putBoolean("dualText198",false).putBoolean("dualJob198",false);
-        e.remove("assist200."+n);
+        e.remove("assist200."+n);if(n==3)e.remove("back201");if(OnlineTranslator.chat(n))e.remove("chatBlocked."+n);
         if(n==1){e.remove("deeplHost");for(String key:p.getAll().keySet())if(key.startsWith("deepUsage"))e.remove(key);}
         e.apply();drop(alias(n));
     }
     static String revision(SharedPreferences p){
         StringBuilder extra=new StringBuilder();
         for(int n:OnlineTranslator.ASSIST)extra.append(assists(p,n)).append(p.getString("onlineIV"+n,"")).append(p.getString("project19."+n,""));
-        return extra+""+p.getBoolean("protect199",false)+p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
+        return extra+""+backed(p)+p.getBoolean("protect199",false)+p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
     }
     static void drop(String alias){
         try{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);s.deleteEntry(alias);}catch(Exception ignored){}
     }
     static synchronized void clear(SharedPreferences p){
         SharedPreferences.Editor e=p.edit();
-        for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage")||k.startsWith("assist200."))e.remove(k);
+        for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage")||k.startsWith("assist200.")||k.startsWith("chatBlocked.")||k.equals("back201"))e.remove(k);
         e.putBoolean("dualText198",false).putBoolean("dualJob198",false).putBoolean("voice198",false)
             .putBoolean("textLive198",false).putBoolean("job198",false).putString("liveMode198","offline").remove("batchMode198");
         e.remove("deeplHost").remove("gemLiveModel").remove("gemBatchModel").remove("dualLive196").remove("dualBatch196")
@@ -105,6 +107,7 @@ final class OnlineKey {
             e.putString(modelKey(live),id).remove("geminiBlockedUntil");
             for(boolean l:new boolean[]{true,false})e.remove(scope("gemModel",l)).remove(scope("gemModelCode",l));
         }
+        if(OnlineTranslator.chat(n))e.remove("chatBlocked."+n);
         if(n==1)e.remove("deeplHost").remove("deepAlert198");
         if(n==1)for(String k:p.getAll().keySet())if(k.startsWith("deepUsage"))e.remove(k);
         if(!p.contains("liveMode198"))e.putInt("provider19",n).putBoolean("batch192",!live||enabled(p,false)).putBoolean("liveOnline192",live||enabled(p,true));
@@ -138,6 +141,9 @@ final class OnlineKey {
                 OnlineTranslator h=open(p,()->stop.stopped()||!assists(p,n),dict,live,n);if(h!=null)extra.add(h);
             }
             tr.helpers=extra;
+        }else if(tr!=null&&live&&first==5&&backed(p)){
+            OnlineTranslator h=open(p,()->stop.stopped()||!backed(p),dict,true,3);
+            if(h!=null)tr.helpers=java.util.Collections.singletonList(h);
         }
         return tr;
     }
