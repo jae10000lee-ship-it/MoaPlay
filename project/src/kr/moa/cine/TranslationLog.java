@@ -13,10 +13,16 @@ final class TranslationLog {
         }
         return b.append('"').toString();
     }
-    static synchronized void add(String hash,long a,long b,String engine,String reason,long ms,String query,String output){
+    // Diagnostics may be shared. Number the jobs, never write dialogue, titles, addresses or content hashes.
+    private static final java.util.Map<String,Integer> jobs=new java.util.HashMap<>();
+    private static int job(String hash){
+        Integer n=jobs.get(hash);if(n==null)jobs.put(hash,n=jobs.size()+1);
+        return n;
+    }
+    static synchronized void add(String hash,long a,long b,String engine,String reason,long ms,int lines){
         if(file==null)return;
         try{
-            String row="{\"usageTotal\":"+CostMeter.json()+",\"file\":"+q(hash.matches("[0-9a-fA-F]{8}")?hash:"")+",\"a\":"+a+",\"b\":"+b+",\"engine\":"+q(engine)+",\"reason\":"+q(reason)+",\"ms\":"+ms+",\"query\":"+q(query)+",\"output\":"+q(output)+"}\n";
+            String row="{\"usageTotal\":"+CostMeter.json()+",\"job\":"+job(hash)+",\"a\":"+a+",\"b\":"+b+",\"engine\":"+q(engine)+",\"reason\":"+q(reason)+",\"ms\":"+ms+",\"lines\":"+lines+"}\n";
             byte[] data=row.getBytes(UTF_8);
             if(data.length>1048576)return;
             if(file.length()+data.length>2097152){

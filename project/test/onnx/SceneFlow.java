@@ -11,6 +11,7 @@ class SegmentCache implements SubtitleTimeline.Memory {
     JSONArray before(long t,int n){return new JSONArray();}
     public String recall(String text){return memo.get(SubtitleTimeline.key(text));}
     public void retain(long a,long b,String ja,String ko,String engine,int state){if(state==2)memo.put(SubtitleTimeline.key(ja),ko);}
+    String confirmed(Cue c){return recall(c.text);}
     void put(long a,long b,String ja,String ko,String s,String engine,int state){retain(a,b,ja,ko,engine,state);}
 }
 public class SceneFlow {

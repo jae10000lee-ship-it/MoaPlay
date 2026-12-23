@@ -15,7 +15,9 @@ public class StatusTest {
          .putBoolean("dualText198",true).putString("onlineSecret1","mock").putString("onlineSecret3","mock").apply();
         check(!OnlineKey.dual(p,true)&&OnlineKey.primary(p,true)==3);
         check(!DeadlineRouter.due(3500,0)&&DeadlineRouter.due(1500,0));
+        // 503 now waits for a line 30 s ahead, so the router clock runs faster here.
         for(int code:new int[]{200,401,503,429}){
+            Tick.rate=code==503?40:1;
             Deep d=new Deep();OnlineTranslator g=gem("");g.peer=deep(d);
             g.transport=(url,k,b,t)->{
                 if(code!=200)throw new OnlineTranslator.HttpStatus(code);

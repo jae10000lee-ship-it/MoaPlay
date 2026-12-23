@@ -56,8 +56,7 @@ final class AudioScene extends Engine {
         }
         edge=t;
         if(!b.cuts.isEmpty()&&!client.cancel.stopped()){
-            b.api=new OnlineTranslator(3,client.key,client.project,client.style,client.terms,client.cancel);
-            b.api.batchMode=client.batchMode;b.api.store=client.store;b.api.meter=client.meter;b.api.catalog=client.catalog;
+            b.api=client.fork();
             b.task=pool.submit(b::request);
         }
         queue.addLast(b);
@@ -69,7 +68,7 @@ final class AudioScene extends Engine {
         JSONObject json=null;
         if(b.task!=null)try{json=b.task.get();}catch(Exception ignored){}
         if(client.cancel.stopped())return;
-        if(b.api!=null){client.last=b.api.last;client.modelUsed=b.api.modelUsed;client.catalog=b.api.catalog;}
+        if(b.api!=null)client.absorb(b.api);   // keeps the 60 s break and bad-key state between blocks
         else client.last="ok";
         Map<Integer,JSONObject> byId=new HashMap<>();
         if(json!=null)try{
