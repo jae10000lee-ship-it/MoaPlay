@@ -1,0 +1,33 @@
+# name key=value ... (60 min, 800 lines unless noted)
+A1-첫대사0초-Gemini3초-맞춰재생 first=0 gemMs=3000
+A2-첫대사8초-Gemini3초-맞춰재생 first=8000 gemMs=3000
+A3-첫대사0초-Gemini6초-맞춰재생 first=0 gemMs=6000
+A4-첫대사8초-Gemini6초-맞춰재생 first=8000 gemMs=6000
+A5-쉼있는대화-Gemini3초 scenes=true
+A6-쉼있는대화-Gemini6초 scenes=true gemMs=6000
+B1-첫대사0초-Gemini3초-바로재생 first=0 gemMs=3000 sync=false
+B2-첫대사0초-Gemini6초-바로재생 first=0 gemMs=6000 sync=false
+C1-1.5배속-Gemini6초 rate=1.5 gemMs=6000
+C2-느린ASR0.9-Gemini3초 asr=0.9 gemMs=3000
+C3-느린ASR0.9-1.5배속-바로재생 asr=0.9 rate=1.5 sync=false
+D1-Gemini30초-대체허용 gemMs=30000
+D2-Gemini30초-기기만 gemMs=30000 dual=false
+E1-무료15RPM-충전중선행 rpm=15 charging=true asr=0.05
+E2-무료10RPM-Gemini3초 rpm=10
+E4-쉼있는대화-15RPM-충전중선행 scenes=true rpm=15 charging=true asr=0.05
+E3-일일한도100회 rpd=100
+F1-503이10분간 gemCode=503 failFrom=600000 failTo=1200000
+F2-429이2분간 gemCode=429 failFrom=600000 failTo=720000
+G1-60초후20초로탐색 seekAt=60000 seekTo=20000 length=300000 count=66
+G2-30초후앞으로200초탐색 seekAt=30000 seekTo=200000 length=300000 count=66
+H1-보조AI병행-Gemini30초 gemMs=30000 assist=5
+H2-보조AI병행-일일한도100회 rpd=100 assist=5
+H3-DeepL잔여0-Gemini30초 gemMs=30000 remaining=0
+H4-20문장중17개만응답 drop17=true
+S1-시작2분-첫대사0초-Gemini3초 length=120000 count=26 tick=6
+S2-시작2분-첫대사8초-Gemini3초 first=8000 length=120000 count=25 tick=6
+S3-시작2분-첫대사0초-Gemini6초 gemMs=6000 length=120000 count=26 tick=6
+S4-시작2분-첫대사8초-Gemini6초 first=8000 gemMs=6000 length=120000 count=25 tick=6
+S5-시작2분-첫대사0초-Gemini3초-바로재생 sync=false length=120000 count=26 tick=6
+S6-60초후20초로탐색 seekAt=60000 seekTo=20000 length=120000 count=26 tick=6
+S7-30초후200초로탐색 seekAt=30000 seekTo=200000 length=300000 count=66 tick=6
