@@ -55,9 +55,15 @@ public final class CaptionService extends Service {
         tr.assist=settings.getBoolean("phrases18",true);
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
         tr.live=live;
-        if(OnlineKey.enabled(settings,live)&&"ko".equals(target)&&("ja".equals(lang)||"auto".equals(lang))){
+        if(OnlineKey.enabled(settings,live)&&Lang.scene(lang,target)){
             OnlineTranslator client=audioBackup?OnlineKey.audioBackup(settings,cancel,tr.personal):OnlineKey.route(settings,live,cancel,tr.personal);
-            if(client!=null)client.batchMode=!live;
+            if(client!=null){
+                client.batchMode=!live;
+                // A draft that misses its line is worthless, so live DeepL calls are never repeated.
+                if(live&&client.provider==3&&client.peer!=null)client.peer.once=true;
+                for(OnlineTranslator t:client.helpers)t.batchMode=!live;
+            }
+            tr.foreign=()->settings.getBoolean("ok200.lang",false);
             tr.online=client;
             tr.onlineName=audioBackup?"DeepL":OnlineTranslator.NAMES[OnlineKey.primary(settings,live)];
             if(tr.online==null&&(!audioBackup||OnlineKey.dual(settings,true)))tr.onlineFailure="키 오류 · 다시 입력";
@@ -202,7 +208,8 @@ public final class CaptionService extends Service {
             SenseVoice sense=w.modelIndex==4&&"ja".equals(w.lang)?SenseVoice.open(getNoBackupFilesDir(),msg->status(w,msg),()->w.stop):null;
             CaptionTranslator tr=translator(this,w.lang,w.target,false,msg->status(w,msg),()->w.stop)){
             tr.video(SegmentCache.key(this,w.uri),w.from);
-            SegmentCache cache="ja".equals(w.lang)&&"ko".equals(w.target)?SegmentCache.get(this,w.uri,w.track):null;
+            SegmentCache cache=Lang.scene(w.lang,w.target)?SegmentCache.get(this,w.uri,w.track,w.lang):null;
+            if(cache!=null)cache.cfg=Live.settingsOf(this);
             tr.memory=cache;
             if(w.resume){
                 ArrayList<Cue> prior=Subs.load(draft);
@@ -216,7 +223,7 @@ public final class CaptionService extends Service {
             if(w.stop){w.message="자막 생성을 중지했습니다.";return;}
             final int priorOriginals=w.originals;
             // Publish translated phrases promptly, but checkpoint only complete windows.
-            if("ko".equals(w.target)&&("ja".equals(w.lang)||"auto".equals(w.lang)))
+            if(Lang.scene(w.lang,w.target))
                 tr.partial=(out,edge)->{if(!w.stop){w.add(out);w.now=edge;w.originals=priorOriginals+tr.originals;}};
             Scenes scenes=Scenes.open(cache,tr,w.from);
             Engine engine=new Engine(){
@@ -239,20 +246,20 @@ public final class CaptionService extends Service {
                 void onProgress(long t,long total){
                     if(w.stop)return;
                     if(t<=w.from){w.estimate.begin(SystemClock.elapsedRealtime(),t);return;}
-                    boolean end=flushing||total>0&&t>=total-25||w.end>0&&t>=w.end-25;
+                    boolean end=flushing||total>0&&t>=total-25||w.end>0&&t>=w.end-25,restored=false;
                     if(cache!=null&&t>decoded){
                         if(cache.coverage(decoded,t).isEmpty()){
-                            chunk.clear();
+                            chunk.clear();restored=true;
                             if(scenes!=null)chunk.addAll(cache.sources(decoded,t,false));
                             else w.add(cache.range(decoded,t));
                         }else if(scenes!=null){
                             chunk.removeIf(c->cache.coverage(c.a,c.b).isEmpty());
-                            for(Cue c:cache.sources(decoded,t,false))if(cache.coverage(c.a,c.b).isEmpty())chunk.add(c);
+                            for(Cue c:cache.sources(decoded,t,false))if(cache.coverage(c.a,c.b).isEmpty()){chunk.add(c);restored=true;}
                             chunk.sort(java.util.Comparator.comparingLong(c->c.a));
                         }
                         decoded=t;
                     }
-                    t=scenes==null?tr.window(chunk,src,t,end):scenes.feed(chunk,t,total,end,pitch);
+                    t=scenes==null?tr.window(chunk,src,t,end):scenes.feed(chunk,restored&&"auto".equals(w.lang)?"auto":src,t,total,end,pitch);
                     if(w.stop)return;
                     if(cache!=null){cache.cover(covered,t,total);covered=t;}
                     w.originals=previous+tr.originals;
@@ -272,12 +279,12 @@ public final class CaptionService extends Service {
                 if(scenes==null||cache.sources(w.from,w.total,true).isEmpty())w.add(cache.range(w.from,w.total));
                 else{
                     ArrayList<Cue> src=cache.sources(w.from,w.total,false);
-                    scenes.feed(src,w.total,w.total,true,0);w.add(src);
+                    scenes.feed(src,w.lang,w.total,w.total,true,0);w.add(src);
                 }
                 w.now=w.total;
             }else rc=engine.transcribe(fd.getFd(),path,w.lang,w.track,w.from,w.end,w.careful,()->scenes!=null&&!scenes.builder.pending.isEmpty()?scenes.builder.pending.get(scenes.builder.pending.size()-1).b:tr.sentences.pending==null?0:tr.latest);
             android.content.SharedPreferences pref=getSharedPreferences("moa",0);
-            if(rc==0&&!w.stop&&scenes!=null&&"best".equals(pref.getString("batchMode198",""))
+            if(rc==0&&!w.stop&&scenes!=null&&scenes.gem.provider==3&&"ja".equals(w.lang)&&"best".equals(pref.getString("batchMode198",""))
                     &&pref.getBoolean("ok198.best."+OnlineKey.dual(pref,false),false)&&!scenes.gem.cancel.stopped()){
                 ArrayList<Cue> review=cache.sources(w.from,w.end>0?w.end:Long.MAX_VALUE,true);
                 review.removeIf(c->c.b-c.a>20000||Japanese.translationInput(c.text).isEmpty());

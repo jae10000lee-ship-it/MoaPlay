@@ -19,14 +19,17 @@ final class Live {
     volatile boolean canceled,inside;
     volatile boolean japanese;
     volatile String usage="",warning="";
-    volatile int onlineCount,lateLines,errorLines,gemLines;
+    volatile int onlineCount,lateLines,errorLines,gemLines,assistLines,cacheLines,replaced,requests,retries;volatile long deepChars;
+    String lang="ja";
     volatile String lastSwitch="",error199="";
     final ArrayList<Cue> drafts=new ArrayList<>();
     volatile long clock;
+    volatile float speed=1;volatile boolean waiting;   // set by the player loop
+    long heard;                                       // recognizer edge, drafts only
     final long from;
     long until;
     boolean done;volatile String phase="인식 중";volatile int directCount,backupCount,originalCount,phraseCount;boolean failed;
-    Live(long start){clock=from=until=start;}
+    Live(long start){clock=from=until=heard=start;}
     synchronized void stop(){
         canceled=true;
         if(inside)Engine.interruptLive(true);
@@ -34,7 +37,12 @@ final class Live {
     }
     synchronized void update(long t){clock=t;notifyAll();}
     void updateCounts(CaptionTranslator tr){
-        lateLines=tr.lateLines;errorLines=tr.errorLines;gemLines=tr.gemLines;
+        lateLines=tr.lateLines;errorLines=tr.errorLines;gemLines=tr.gemLines;assistLines=tr.assistLines;cacheLines=tr.cacheLines;replaced=tr.replaced;
+        if(tr.online instanceof OnlineTranslator){
+            OnlineTranslator a=(OnlineTranslator)tr.online,b=a.peer;
+            requests=(a.provider==3?a.sent:0)+(b!=null&&b.provider==3?b.sent:0);retries=a.retries;
+            deepChars=(a.provider==1?a.sentChars:0)+(b!=null&&b.provider==1?b.sentChars:0);
+        }
         if(!tr.lastSwitch.isEmpty())lastSwitch=tr.lastSwitch;
         error199=tr.issue();
         deepCount=tr.deepCount;directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
@@ -54,6 +62,12 @@ final class Live {
     SegmentCache cache;
     synchronized void retire(){retired=true;if(inside)Engine.interruptLive(true);notifyAll();}
     long covered;
+    static String settingsOf(Context app){
+        android.content.SharedPreferences p=app.getSharedPreferences("moa",Context.MODE_PRIVATE);
+        Map<String,String> terms=Collections.emptyMap();
+        try{terms=JaKoPhrases.parse(p.getString("lex18",""));}catch(IllegalArgumentException ignored){}
+        return SegmentCache.config(p.getInt("talk18",0),terms);
+    }
     void cover(long end){if(cache!=null&&!canceled){cache.cover(covered,end,length);covered=end;}}
 
     static boolean audioEnabled(android.content.SharedPreferences p,String lang,String target){
@@ -161,8 +175,9 @@ final class Live {
             power=app.getSystemService(BatteryManager.class);
             if(pair){
                 try{
-                    cache=SegmentCache.get(app,uri,track);
-                    app.getSharedPreferences("moa",0).edit().putInt(cache.media+".track",track).apply();
+                    cache=SegmentCache.get(app,uri,track,lang);
+                    cache.cfg=settingsOf(app);
+                    app.getSharedPreferences("moa",0).edit().putInt(SegmentCache.key(app,uri)+".track",track).putString(SegmentCache.key(app,uri)+".lang",lang).apply();
                     ArrayList<Cue> cached=cache.range(0,Long.MAX_VALUE);
                     List<long[]> gaps=cache.coverage(from,length>from?length:Long.MAX_VALUE);
                     resume=gaps.isEmpty()?length:gaps.get(0)[0];
@@ -199,7 +214,15 @@ final class Live {
                     ui.post(()->{if(!canceled)listener.publish(Live.this,out,edge);});
                 };
                 Scenes scenes=Scenes.open(cache,tr,resume);
-                if(scenes!=null){scenes.clock=()->clock;scenes.retired=()->retired;}
+                if(scenes!=null){
+                    scenes.retired=()->retired;
+                    scenes.clock=new DeadlineRouter.Clock(){
+                        public long at(){return clock;}
+                        public double speed(){return speed;}
+                        public boolean waiting(){return Live.this.waiting;}
+                        public boolean paused(){return paused&&!Live.this.waiting;}
+                    };
+                }
                 Engine recognizer=new Engine(){
                     boolean async(){return true;}
                     String names(){return scenes==null?"":scenes.story.prompt();}
@@ -217,7 +240,8 @@ final class Live {
                         ui.post(()->{
                             if(canceled)return;
                             drafts.addAll(copy);
-                            until=Math.max(until,t);
+                            // Recognized is not translated. Only finished Korean may move "until".
+                            heard=Math.max(heard,t);
                             listener.publish(Live.this,new ArrayList<>(),from);
                         });
                     }
@@ -233,7 +257,7 @@ final class Live {
                         ArrayList<Cue> out=chunk;chunk=new ArrayList<>();
                         boolean end=flushing||total>0&&t>=total-25;
                         if(cache!=null)out.removeIf(c->cache.coverage(c.a,c.b).isEmpty());
-                        long ready=scenes==null?tr.window(out,src,t,end):scenes.feed(out,t,total,end,pitch);if(canceled)return;cover(ready);updateCounts(tr);phase="인식 중";
+                        long ready=scenes==null?tr.window(out,src,t,end):scenes.feed(out,src,t,total,end,pitch);if(canceled)return;cover(ready);updateCounts(tr);phase="인식 중";
                         if(ready<=from&&out.isEmpty())return;
                         ui.post(()->{if(!canceled)listener.publish(Live.this,out,ready);});
 

@@ -27,6 +27,8 @@ final class OnlineKey {
         if(live&&p.getBoolean("protect199",false)&&("auto".equals(p.getString("liveMode198",""))||"voice".equals(p.getString("liveMode198",""))))return false;
         return p.getBoolean(live?"dualText198":"dualJob198",p.getBoolean(live?"dualLive196":"dualBatch196",false))&&has(p,1)&&has(p,3);
     }
+    /** Another AI may help Gemini only with its own key and its own consent. */
+    static boolean assists(SharedPreferences p,int n){return has(p,n)&&p.getBoolean("assist200."+n,false);}
     static int order(SharedPreferences p){return p.getInt("order198",p.getInt("dualLiveOrder197",0))==1?1:0;}
     static void upgrade(SharedPreferences p){
         if(p.contains("liveMode198"))return;
@@ -48,24 +50,27 @@ final class OnlineKey {
         if(primary(p,true)==n)e.putString("liveMode198","offline").putBoolean("textLive198",false).putBoolean("voice198",false);
         if(primary(p,false)==n)e.putBoolean("job198",false);
         if(n==3||n==1)e.putBoolean("dualText198",false).putBoolean("dualJob198",false);
+        e.remove("assist200."+n);
         if(n==1){e.remove("deeplHost");for(String key:p.getAll().keySet())if(key.startsWith("deepUsage"))e.remove(key);}
         e.apply();drop(alias(n));
     }
     static String revision(SharedPreferences p){
-        return p.getBoolean("protect199",false)+p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
+        StringBuilder extra=new StringBuilder();
+        for(int n:OnlineTranslator.ASSIST)extra.append(assists(p,n)).append(p.getString("onlineIV"+n,"")).append(p.getString("project19."+n,""));
+        return extra+""+p.getBoolean("protect199",false)+p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
     }
     static void drop(String alias){
         try{KeyStore s=KeyStore.getInstance("AndroidKeyStore");s.load(null);s.deleteEntry(alias);}catch(Exception ignored){}
     }
     static synchronized void clear(SharedPreferences p){
         SharedPreferences.Editor e=p.edit();
-        for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage"))e.remove(k);
+        for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage")||k.startsWith("assist200."))e.remove(k);
         e.putBoolean("dualText198",false).putBoolean("dualJob198",false).putBoolean("voice198",false)
             .putBoolean("textLive198",false).putBoolean("job198",false).putString("liveMode198","offline").remove("batchMode198");
         e.remove("deeplHost").remove("gemLiveModel").remove("gemBatchModel").remove("dualLive196").remove("dualBatch196")
             .remove("geminiBlockedUntil").remove("liveGenAi194").remove("batch192").remove("liveOnline192")
             .putBoolean("online19",false).remove("provider19").apply();
-        openError="";drop(ALIAS);for(int n=0;n<4;n++)drop(alias(n));
+        openError="";drop(ALIAS);for(int n=0;n<OnlineTranslator.NAMES.length;n++)drop(alias(n));
     }
     static String decrypt(SharedPreferences p,int n,boolean legacy)throws Exception{
         String suffix=legacy?"":Integer.toString(n);
@@ -126,6 +131,13 @@ final class OnlineKey {
             OnlineTranslator second=open(p,stop,dict,live,first==3?1:3);
             if(tr==null)return second;
             tr.peer=second;
+        }
+        if(tr!=null&&first==3){
+            java.util.ArrayList<OnlineTranslator> extra=new java.util.ArrayList<>();
+            for(int n:OnlineTranslator.ASSIST)if(assists(p,n)){
+                OnlineTranslator h=open(p,()->stop.stopped()||!assists(p,n),dict,live,n);if(h!=null)extra.add(h);
+            }
+            tr.helpers=extra;
         }
         return tr;
     }

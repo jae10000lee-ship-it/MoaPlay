@@ -29,7 +29,10 @@ final class CaptionTranslator implements AutoCloseable {
         return s==null&&memory!=null?memory.recall(text):s;
     }
     TextTranslator online,llm;
-    int onlineCount,llmCount,deepCount,lateLines,errorLines,gemLines;
+    int onlineCount,llmCount,deepCount,lateLines,errorLines,gemLines,assistLines,cacheLines,replaced;
+    // English and Chinese reach an online service only after a separate consent.
+    java.util.function.BooleanSupplier foreign=()->false;
+    boolean sends(String lang){return "ko".equals(target)&&("ja".equals(lang)||Lang.online(lang)&&foreign.getAsBoolean());}
     String lastSwitch="";
     java.util.function.BooleanSupplier record=()->false;
     String fileHash="";
@@ -64,9 +67,9 @@ final class CaptionTranslator implements AutoCloseable {
             int size=0;
             for(int j=cursor;j<windowGroups.size()&&keys.size()<tr.capacity();j++){
                 Sentences.Group next=windowGroups.get(j);
-                if(!"ja".equals(next.lang)||!keys.isEmpty()&&next.a-keys.get(keys.size()-1).b>2500)break;
+                if(!g.lang.equals(next.lang)||!keys.isEmpty()&&next.a-keys.get(keys.size()-1).b>2500)break;
                 if(known(next.text)!=null)continue;
-                String s=Japanese.translationInput(next.text);
+                String s=Lang.input(next.lang,next.text);
                 if(s.isEmpty())continue;
                 if(tr==llm&&online!=null&&j!=cursor){
                     Map<Sentences.Group,String> prior=results.get(online);
@@ -77,7 +80,7 @@ final class CaptionTranslator implements AutoCloseable {
             }
             if(keys.size()<2)return tr.translate(g.lang,input,context());
             for(Sentences.Group k:keys)cache.put(k,null);
-            String[] out=tr.batch(inputs,context());
+            String[] out=tr instanceof OnlineTranslator?((OnlineTranslator)tr).batch(g.lang,inputs,context()):tr.batch(inputs,context());
             if(out!=null&&out.length==keys.size())for(int i=0;i<out.length;i++)cache.put(keys.get(i),out[i]);
         }
         return cache.get(g);
@@ -135,14 +138,15 @@ final class CaptionTranslator implements AutoCloseable {
                 history.clear();rows.add(new Cue(g.a,g.b,g.text));continue;
             }
             boolean pair="ja".equals(g.lang)&&"ko".equals(target);
-            if(!pair)history.clear();
+            boolean net=sends(g.lang);
+            if(!net)history.clear();
             long start=System.nanoTime();
             StringBuilder trace=new StringBuilder();
-            String input=pair?Japanese.translationInput(g.text):g.text;
-            String text=pair?known(g.text):null;
+            String input=Lang.input(g.lang,g.text);
+            String text=net?known(g.text):null;
             String used="original";
             if(input.isEmpty()){text=null;trace.append("filler");engine="원문 유지";}
-            else if(pair&&text==null&&(text=attempt(online,"online",input,g,trace))!=null){onlineCount++;used="online";engine="온라인";}
+            else if(net&&text==null&&(text=attempt(online,"online",input,g,trace))!=null){onlineCount++;used="online";engine="온라인";}
             else if(pair&&text==null&&(text=attempt(llm,"llm",input,g,trace))!=null){llmCount++;used="llm";engine="LLM";}
             else{
                 if(pair&&text==null)text=JaKoPhrases.lookup(g.text,personal,assist);
@@ -157,8 +161,8 @@ final class CaptionTranslator implements AutoCloseable {
             }
             if(!cancel.stopped()){
                 if(!onlineFailure.isEmpty()&&!"online".equals(used))alternative="phrase".equals(used)?"회화 사전":"original".equals(used)?"원문":alternative;
-                if(record.getAsBoolean())TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,g.text,text==null?g.text:text);
-                if(pair&&text!=null){while(history.size()>=(deepContext()?4:2))history.removeFirst();history.addLast(g.text.replace('\n',' ')+"\n"+text.replace('\n',' '));}
+                if(record.getAsBoolean())TranslationLog.add(fileHash,g.a,g.b,used,trace.length()==0?"ok":trace.toString(),(System.nanoTime()-start)/1000000,1);
+                if(net&&text!=null){while(history.size()>=(deepContext()?4:2))history.removeFirst();history.addLast(g.text.replace('\n',' ')+"\n"+text.replace('\n',' '));}
             }
             if(llm!=null&&llm.reason().startsWith("load_"))llmFailure=llm.reason();
             setupMs=(llm==null?0:llm.setupMillis())+backup.setupMillis()+(primary==null?0:primary.setupMillis());
@@ -166,19 +170,20 @@ final class CaptionTranslator implements AutoCloseable {
             if(text==null)originals+=g.parts.size();
             int before=rows.size();
             g.emit(rows,text);
-            if(pair&&memory!=null&&text!=null){
-                boolean gem="online".equals(used)&&online instanceof OnlineTranslator&&((OnlineTranslator)online).gemUsed();
-                if(gem)gemLines++;
-                else if("online".equals(used)&&online instanceof OnlineTranslator){
-                    OnlineTranslator api=(OnlineTranslator)online;
-                    if((api.usedPeer?api.peer:api).provider==1){
-                        deepCount++;
-                        if(api.usedPeer){errorLines++;lastSwitch=api.route;}
-                    }
-                }
+            // Count by the service that answered, with or without a cache behind it.
+            boolean gem="online".equals(used)&&online instanceof OnlineTranslator&&((OnlineTranslator)online).gemUsed();
+            if(gem)gemLines++;
+            else if("online".equals(used)&&online instanceof OnlineTranslator){
+                OnlineTranslator api=(OnlineTranslator)online;int by=(api.usedPeer?api.peer:api).provider;
+                if(by==1){
+                    deepCount++;
+                    if(api.usedPeer){errorLines++;lastSwitch=api.route;}
+                }else assistLines++;
+            }
+            if(net&&memory!=null&&text!=null){
                 memory.retain(g.a,g.b,g.text,text,gem?"Gemini":used,gem?2:1);
             }
-            if(pair&&text!=null&&rows.size()>before){
+            if(net&&text!=null&&rows.size()>before){
                 Cue c=rows.get(before);
                 rows.set(before,new Cue(c.a,c.b,c.text,g.text));
             }

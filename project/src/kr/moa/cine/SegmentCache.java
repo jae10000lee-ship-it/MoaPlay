@@ -15,15 +15,26 @@ final class SegmentCache implements SubtitleTimeline.Memory {
         if(db==null){
             SQLiteDatabase d=SQLiteDatabase.openOrCreateDatabase(new File(c.getFilesDir(),"segments.db"),null);
             d.enableWriteAheadLogging();
+            schema(d);db=d;
+        }
+        return new SegmentCache(key(c,u),t);
+    }
+    static void schema(SQLiteDatabase d){
             d.execSQL("CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,duration_ms INTEGER,created INTEGER)");
             d.execSQL("CREATE TABLE IF NOT EXISTS seg(media TEXT,track INTEGER,t0 INTEGER,t1 INTEGER,ja TEXT,ko TEXT,speaker TEXT,engine TEXT,conf REAL,state INTEGER,updated INTEGER,norm TEXT,PRIMARY KEY(media,track,t0))");
             d.execSQL("CREATE INDEX IF NOT EXISTS memo ON seg(media,norm,state)");
             d.execSQL("CREATE TABLE IF NOT EXISTS story(media TEXT PRIMARY KEY,json TEXT)");
             d.execSQL("CREATE TABLE IF NOT EXISTS span(media TEXT,track INTEGER,a INTEGER,b INTEGER,PRIMARY KEY(media,track,a))");
-            db=d;
-        }
-        return new SegmentCache(key(c,u),t);
+            // 1.9.9 rows keep NULL here: still shown and exported, but not copied onto other lines.
+            boolean known=false;
+            try(Cursor c=d.rawQuery("PRAGMA table_info(seg)",new String[0])){while(c.moveToNext())known|="cfg".equals(c.getString(1));}
+            if(!known)d.execSQL("ALTER TABLE seg ADD COLUMN cfg TEXT");
     }
+    /** Tone and personal dictionary the saved lines were made with. */
+    volatile String cfg="";
+    static String config(int style,Map<String,String> terms){return style+"/"+Integer.toHexString(new TreeMap<>(terms).toString().hashCode());}
+    // end schema
+    static SegmentCache get(Context c,Uri u,int t,String lang){SegmentCache base=get(c,u,t);return "ja".equals(lang)?base:new SegmentCache(Lang.media(base.media,lang),t);}
     static String key(Context c,Uri u){String old=id(u.toString());return c.getSharedPreferences("moa",0).getString("mid."+old,old);}
     static synchronized void attach(Context c,Uri u,ParcelFileDescriptor fd)throws IOException{
         String old=id(u.toString()),m;
@@ -55,14 +66,21 @@ final class SegmentCache implements SubtitleTimeline.Memory {
     }
     SegmentCache(String m,int t){media=m;track=t;}
     public String recall(String source){
-        String norm=SubtitleTimeline.key(source);if(norm.isEmpty())return null;
-        try(Cursor c=db.rawQuery("SELECT ko FROM seg WHERE media=? AND norm=? AND state=2 ORDER BY updated DESC LIMIT 1",new String[]{media,norm})){return c.moveToFirst()?c.getString(0):null;}
+        // A short reply depends on the scene ("もういい"), so only long lines are safe to repeat elsewhere.
+        String norm=SubtitleTimeline.key(source);if(norm.codePointCount(0,norm.length())<8)return null;
+        try(Cursor c=db.rawQuery("SELECT ko FROM seg WHERE media=? AND track=? AND norm=? AND state=2 AND cfg=? ORDER BY updated DESC LIMIT 1",new String[]{media,""+track,norm,cfg})){return c.moveToFirst()?c.getString(0):null;}
+    }
+    /** The very same line, already confirmed: a restart or a seek must not buy it twice. */
+    String confirmed(Cue line){
+        String norm=SubtitleTimeline.key(line.text);if(norm.isEmpty())return null;
+        try(Cursor c=db.rawQuery("SELECT ko FROM seg WHERE media=? AND track=? AND norm=? AND state=2 AND t0 BETWEEN ? AND ? ORDER BY abs(t0-?) LIMIT 1",
+            new String[]{media,""+track,norm,""+(line.a-1500),""+(line.a+1500),""+line.a})){return c.moveToFirst()?c.getString(0):null;}
     }
     public void retain(long a,long b,String ja,String ko,String engine,int state){put(a,b,ja,ko,"",engine,state);}
     void put(long a,long b,String ja,String ko,String speaker,String engine,int state){
         if(b<=a)return;
-        db.execSQL("INSERT OR REPLACE INTO seg SELECT ?,?,?,?,?,?,?,?,NULL,?,?,? WHERE NOT EXISTS(SELECT 1 FROM seg WHERE media=? AND track=? AND t0=? AND state>?)",
-            new Object[]{media,track,a,b,ja,ko,speaker,engine,state,System.currentTimeMillis(),SubtitleTimeline.key(ja),media,track,a,state});
+        db.execSQL("INSERT OR REPLACE INTO seg(media,track,t0,t1,ja,ko,speaker,engine,conf,state,updated,norm,cfg) SELECT ?,?,?,?,?,?,?,?,NULL,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM seg WHERE media=? AND track=? AND t0=? AND state>?)",
+            new Object[]{media,track,a,b,ja,ko,speaker,engine,state,System.currentTimeMillis(),SubtitleTimeline.key(ja),cfg,media,track,a,state});
     }
     void cover(long a,long b,long duration){
         if(b<=a||b==Long.MAX_VALUE)return;
@@ -97,8 +115,8 @@ final class SegmentCache implements SubtitleTimeline.Memory {
     void story(String json){db.execSQL("INSERT OR REPLACE INTO story VALUES(?,?)",new Object[]{media,json});}
     org.json.JSONArray before(long start,int n)throws org.json.JSONException{
         org.json.JSONArray a=new org.json.JSONArray();
-        try(Cursor c=db.rawQuery("SELECT speaker,ko FROM seg WHERE media=? AND track=? AND t0<? AND state=2 ORDER BY t0 DESC LIMIT ?",args(start,n))){
-            if(c.moveToLast())do{a.put(new org.json.JSONObject().put("s",c.getString(0)).put("ko",c.getString(1)));}while(c.moveToPrevious());
+        try(Cursor c=db.rawQuery("SELECT speaker,ko,ja FROM seg WHERE media=? AND track=? AND t0<? AND state=2 ORDER BY t0 DESC LIMIT ?",args(start,n))){
+            if(c.moveToLast())do{a.put(new org.json.JSONObject().put("s",c.getString(0)).put("ko",c.getString(1)).put("ja",c.getString(2)));}while(c.moveToPrevious());
         }
         return a;
     }
