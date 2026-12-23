@@ -1,0 +1,83 @@
+name: MoaPlay APK
+on:
+  push:
+    branches: ['claude/apk-build']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare build tools
+        run: |
+          set -euo pipefail
+          echo '1fe58db92e9cb5d128e771b86d0cec7273a1b9f23de5801747298e5b59b14590  project/build.sh' | sha256sum -c -
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          mkdir -p tools
+          ln -s "$ANDROID_HOME/platforms/android-35" tools/android-35
+          ln -s "$ANDROID_HOME/build-tools/35.0.0" tools/android-15
+          test -f tools/android-35/android.jar
+          test -x tools/android-15/aapt2
+          bash project/setup.sh
+          bash project/engines.sh arm64-v8a
+          bash project/link.sh arm64-v8a
+          bash project/accelerate.sh
+      - name: Package without credentials
+        run: |
+          set -euo pipefail
+          export PATH="$JAVA_HOME_21_X64/bin:$PATH"
+          echo '1fe58db92e9cb5d128e771b86d0cec7273a1b9f23de5801747298e5b59b14590  project/build.sh' | sha256sum -c -
+          # Only packaging and ELF checks from the pinned script. Never publish unsigned output as installable.
+          sed -n '1,3p;8,51p;54,56p' project/build.sh > project/ci-package.sh
+          bash project/ci-package.sh arm64-v8a
+          tools/android-15/zipalign -c -P 16 4 build/pkg-arm64-v8a/aligned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Unsigned-for-signing-${{ github.sha }}
+          path: build/pkg-arm64-v8a/aligned.apk
+          retention-days: 2
+          if-no-files-found: error
+          compression-level: 0
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/claude/apk-build' && vars.MOAPLAY_SIGNING == 'enabled'
+    environment: moaplay-owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Unsigned-for-signing-${{ github.sha }}
+      - name: Sign and verify owner certificate
+        env:
+          P12: ${{ secrets.MOA_OWNER_P12_BASE64 }}
+          PASS: ${{ secrets.MOA_STORE_PASS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test -n "$P12" && test -n "$PASS" || exit 3
+          T="$ANDROID_HOME/build-tools/35.0.0"
+          K=$(mktemp -d)
+          trap 'rm -rf "$K"' EXIT
+          printf '%s' "$P12" | base64 -d > "$K/key.p12"
+          printf '%s' "$PASS" > "$K/pass"
+          unset P12 PASS
+          "$T/zipalign" -c -P 16 4 aligned.apk
+          "$T/aapt" dump badging aligned.apk > "$K/info"
+          grep -F "package: name='kr.moa.cine'" "$K/info"
+          "$T/apksigner" sign --ks "$K/key.p12" --ks-pass file:"$K/pass" --v4-signing-enabled false --out MoaPlay.apk aligned.apk
+          "$T/apksigner" verify --verbose --print-certs MoaPlay.apk | grep -Fx 'Signer #1 certificate SHA-256 digest: 8746eb4802fbce55834eee940acfb6b2e1d185ab9ed8b352306a7c836bd19c29'
+          "$T/zipalign" -c -P 16 4 MoaPlay.apk
+          sha256sum MoaPlay.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoaPlay-install-${{ github.sha }}
+          path: MoaPlay.apk
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
