@@ -24,6 +24,7 @@ final class OnlineKey {
     static String model(SharedPreferences p,boolean live){return p.getString(modelKey(live),"");}
     static boolean has(SharedPreferences p,int n){return p.contains("onlineSecret"+n);}
     static boolean dual(SharedPreferences p,boolean live){
+        if(live&&custom(p))return false;
         if(live&&p.getBoolean("protect199",false)&&("auto".equals(p.getString("liveMode198",""))||"voice".equals(p.getString("liveMode198",""))))return false;
         return p.getBoolean(live?"dualText198":"dualJob198",p.getBoolean(live?"dualLive196":"dualBatch196",false))&&has(p,1)&&has(p,3);
     }
@@ -31,6 +32,24 @@ final class OnlineKey {
     static boolean assists(SharedPreferences p,int n){return has(p,n)&&p.getBoolean("assist200."+n,false);}
     /** Groq first: Gemini covers its small free quota, only after the card's own consent. */
     static boolean backed(SharedPreferences p){return has(p,3)&&p.getBoolean("back201",false);}
+    /** The user's own order. Services without a key are skipped, so a deleted key never blocks the rest. */
+    static boolean custom(SharedPreferences p){return "custom".equals(p.getString("liveMode198",""));}
+    static java.util.List<Integer> chosen(SharedPreferences p){return ChainRouter.parse(p.getString("chain202",""));}
+    static java.util.List<Integer> online(SharedPreferences p){
+        java.util.List<Integer> out=chosen(p);out.removeIf(n->n==ChainRouter.DEVICE||!has(p,n)||!p.getBoolean("ok202."+n,false));return out;
+    }
+    /** What the current mode really does, first to last, whichever mode it is. */
+    static java.util.List<Integer> current(SharedPreferences p){
+        if(custom(p))return chosen(p);
+        java.util.List<Integer> out=new java.util.ArrayList<>();
+        if(enabled(p,true)){
+            int first=primary(p,true);out.add(first);
+            if(first==3)for(int n:OnlineTranslator.ASSIST)if(assists(p,n))out.add(n);
+            if(first==5&&backed(p))out.add(3);
+            if(dual(p,true))out.add(first==3?1:3);
+        }
+        out.removeIf(n->n==0);out.add(ChainRouter.DEVICE);return out;
+    }
     static int order(SharedPreferences p){return p.getInt("order198",p.getInt("dualLiveOrder197",0))==1?1:0;}
     static void upgrade(SharedPreferences p){
         if(p.contains("liveMode198"))return;
@@ -44,21 +63,24 @@ final class OnlineKey {
     }
     static int primary(SharedPreferences p,boolean live){
         if(live&&p.getBoolean("protect199",false)&&("auto".equals(p.getString("liveMode198",""))||"voice".equals(p.getString("liveMode198",""))))return 3;
+        if(live&&custom(p)){java.util.List<Integer> l=online(p);return l.isEmpty()?3:l.get(0);}
         if(dual(p,live))return live&&order(p)==0?1:3;
         return p.getInt(live?"liveService198":"batchService198",p.getInt("provider19",0));
     }
     static void removeKey(SharedPreferences p,int n){
         SharedPreferences.Editor e=p.edit().remove("onlineSecret"+n).remove("onlineIV"+n).remove("project19."+n);
-        if(primary(p,true)==n)e.putString("liveMode198","offline").putBoolean("textLive198",false).putBoolean("voice198",false);
+        // In the user's own order the next service simply moves up.
+        if(primary(p,true)==n&&!custom(p))e.putString("liveMode198","offline").putBoolean("textLive198",false).putBoolean("voice198",false);
         if(primary(p,false)==n)e.putBoolean("job198",false);
         if(n==3||n==1)e.putBoolean("dualText198",false).putBoolean("dualJob198",false);
-        e.remove("assist200."+n);if(n==3)e.remove("back201");if(OnlineTranslator.chat(n))e.remove("chatBlocked."+n);
+        e.remove("assist200."+n).remove("ok202."+n);if(n==3)e.remove("back201");if(OnlineTranslator.chat(n))e.remove("chatBlocked."+n);
         if(n==1){e.remove("deeplHost");for(String key:p.getAll().keySet())if(key.startsWith("deepUsage"))e.remove(key);}
         e.apply();drop(alias(n));
     }
     static String revision(SharedPreferences p){
         StringBuilder extra=new StringBuilder();
         for(int n:OnlineTranslator.ASSIST)extra.append(assists(p,n)).append(p.getString("onlineIV"+n,"")).append(p.getString("project19."+n,""));
+        if(custom(p))extra.append(p.getString("chain202","")).append(online(p)).append(p.getInt("deepShare202",10));
         return extra+""+backed(p)+p.getBoolean("protect199",false)+p.getString("onlineIV1","")+p.getString("onlineIV3","")+p.getString("onlineIV"+primary(p,true),"")+primary(p,true)+model(p,true)+dual(p,true)+order(p)+p.getString("liveMode198","")+p.getInt("ahead198",90);
     }
     static void drop(String alias){
@@ -66,7 +88,7 @@ final class OnlineKey {
     }
     static synchronized void clear(SharedPreferences p){
         SharedPreferences.Editor e=p.edit();
-        for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage")||k.startsWith("assist200.")||k.startsWith("chatBlocked.")||k.equals("back201"))e.remove(k);
+        for(String k:p.getAll().keySet())if(k.startsWith("onlineSecret")||k.startsWith("onlineIV")||k.startsWith("project19")||k.startsWith("gemModel")||k.startsWith("deepUsage")||k.startsWith("assist200.")||k.startsWith("chatBlocked.")||k.equals("back201")||k.startsWith("ok202."))e.remove(k);
         e.putBoolean("dualText198",false).putBoolean("dualJob198",false).putBoolean("voice198",false)
             .putBoolean("textLive198",false).putBoolean("job198",false).putString("liveMode198","offline").remove("batchMode198");
         e.remove("deeplHost").remove("gemLiveModel").remove("gemBatchModel").remove("dualLive196").remove("dualBatch196")
@@ -119,6 +141,7 @@ final class OnlineKey {
         p.edit().putString(modelKey(live),id).remove(scope("gemModel",live)).remove(scope("gemModelCode",live)).apply();
     }
     static boolean enabled(SharedPreferences p,boolean live){
+        if(live&&custom(p))return p.getBoolean("online19",false)&&p.getBoolean("textLive198",true)&&!online(p).isEmpty();
         return p.getBoolean("online19",false)&&p.getBoolean(live?"textLive198":"job198",p.getBoolean(live?"liveOnline192":"batch192",!live));
     }
     static OnlineTranslator audioBackup(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> terms){
@@ -127,6 +150,7 @@ final class OnlineKey {
     }
     static synchronized OnlineTranslator route(SharedPreferences p,boolean live,CaptionTranslator.Cancel cancel,Map<String,String> dict){
         int first=primary(p,live);
+        if(live&&custom(p))return ordered(p,cancel,dict);
         boolean joint=dual(p,live);
         CaptionTranslator.Cancel stop=()->cancel.stopped()||!enabled(p,live)||joint!=dual(p,live)||first!=primary(p,live);
         OnlineTranslator tr=open(p,stop,dict,live,first);
@@ -146,6 +170,21 @@ final class OnlineKey {
             if(h!=null)tr.helpers=java.util.Collections.singletonList(h);
         }
         return tr;
+    }
+    private static OnlineTranslator ordered(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> dict){
+        java.util.List<Integer> order=online(p),whole=chosen(p);String plan=p.getString("chain202","");
+        CaptionTranslator.Cancel stop=()->cancel.stopped()||!enabled(p,true)||!plan.equals(p.getString("chain202",""));
+        java.util.ArrayList<OnlineTranslator> chain=new java.util.ArrayList<>();
+        int device=whole.contains(ChainRouter.DEVICE)?0:-1;
+        for(int n:order){
+            OnlineTranslator t=open(p,()->stop.stopped()||!online(p).contains(n),dict,true,n);if(t==null)continue;
+            chain.add(t);if(device>=0&&whole.indexOf(n)<whole.indexOf(ChainRouter.DEVICE))device=chain.size();
+        }
+        if(chain.isEmpty())return null;
+        OnlineTranslator main=chain.get(0);main.chain=chain;main.deviceAt=device;main.deepShare=p.getInt("deepShare202",10);
+        // Closing and cost records already walk the helpers.
+        main.helpers=new java.util.ArrayList<>(chain.subList(1,chain.size()));
+        return main;
     }
     static synchronized OnlineTranslator open(SharedPreferences p,CaptionTranslator.Cancel cancel,Map<String,String> dict,boolean live,int provider){
         if(!migrate(p)||!has(p,provider))return null;

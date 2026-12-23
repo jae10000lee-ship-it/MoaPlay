@@ -18,7 +18,7 @@ final class Scenes {
     long done;          // every line before this has a result
     static Scenes open(SegmentCache c,CaptionTranslator t,long from){
         // Any service that can follow the scene format. DeepL and Google Cloud stay on the sentence path.
-        if(c==null||!(t.online instanceof OnlineTranslator)||((OnlineTranslator)t.online).provider<2)return null;
+        if(c==null||!(t.online instanceof OnlineTranslator)||((OnlineTranslator)t.online).provider<2&&((OnlineTranslator)t.online).chain==null)return null;
         return new Scenes(c,t,from);
     }
     Scenes(SegmentCache c,CaptionTranslator t,long from){
@@ -97,7 +97,7 @@ final class Scenes {
             for(Cue c:send)lines.put(line(c).put("id",c.a));
             for(Cue c:s.after)after.put(line(c));
             JSONObject body=new JSONObject().put("story",story.confirmed(tr.personal)).put("before",cache.before(s.a,8)).put("lines",lines).put("after",after);
-            DeadlineRouter.Result reply=DeadlineRouter.route(gem,body,send,this::lang,clock,this::stopped,new DeadlineRouter.Sink(){
+            DeadlineRouter.Sink sink=new DeadlineRouter.Sink(){
                 public void draft(Cue c,String text,OnlineTranslator api,String why){
                     result.put(c.a,text);open.remove(c.a);
                     boolean deep=api!=null&&api.provider==1;
@@ -127,7 +127,9 @@ final class Scenes {
                         }
                     }catch(JSONException ignored){}
                 }
-            },tr.primary);
+            };
+            DeadlineRouter.Result reply=gem.chain==null?DeadlineRouter.route(gem,body,send,this::lang,clock,this::stopped,sink,tr.primary):
+                ChainRouter.route(gem,body,send,this::lang,clock,this::stopped,sink,tr.primary);
             if(reply.response!=null){
                 answer=OnlineTranslator.accept(reply.response,lines);by[0]=reply.by.providerName();
                 story.merge(reply.response.optJSONObject("story"));cache.story(story.data.toString());
@@ -149,16 +151,18 @@ final class Scenes {
                     ko=answer.get(first.a);confirmed=true;engine=by[0];
                 }
                 else if(ko==null)ko=result.get(first.a);
-                if(!confirmed&&first==c&&c.a>=s.a&&!s.lines.isEmpty()&&!answer.isEmpty())carry.add(c);
+                if(!confirmed&&first==c&&c.a>=s.a&&!s.lines.isEmpty()&&!answer.isEmpty()
+                    &&!(gem.chain!=null&&"DeepL".equals(origin.get(c.a))))carry.add(c);
             }
             // Fillers have nothing to translate. Other languages use the device pack, never the paid route.
             boolean device=ko==null&&(first!=null||!lang.equals("ja")&&!tr.sends(lang));
-            if(device){
+            if(device&&tr.local){
                 try{if("ja".equals(lang)&&tr.primary!=null)ko=tr.primary.translate("ja",Lang.input(lang,c.text));}catch(Exception ignored){}
                 if(ko!=null){tr.directCount++;engine="ONNX";}
                 else if(tr.backup!=null&&!tr.cancel.stopped())try{ko=tr.backup.translate(lang,Lang.input(lang,c.text));if(ko!=null){tr.backupCount++;engine="ML Kit";}}catch(Exception ignored){}
             }
-            if(ko==null){ko=c.text;tr.originals++;}
+            if(ko==null){ko=c.text;tr.originals++;engine="원문";}
+            if(c.a>=s.a)tr.tally(engine);
             if(confirmed&&first!=null){tr.onlineCount++;if(reply(by[0]))tr.gemLines++;else tr.assistLines++;}
             cache.put(c.a,c.b,c.text,ko,speaker(c,0),engine,confirmed?2:1);
             if(clock==null||DeadlineRouter.replace(c.a,clock.at(),shown.contains(c.a)))SubtitleTimeline.merge(out,Collections.singletonList(new Cue(c.a,c.b,ko,c.text)));

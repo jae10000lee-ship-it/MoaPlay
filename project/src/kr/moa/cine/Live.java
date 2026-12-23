@@ -40,9 +40,11 @@ final class Live {
         lateLines=tr.lateLines;errorLines=tr.errorLines;gemLines=tr.gemLines;assistLines=tr.assistLines;cacheLines=tr.cacheLines;replaced=tr.replaced;
         if(tr.online instanceof OnlineTranslator){
             OnlineTranslator a=(OnlineTranslator)tr.online,b=a.peer;
-            requests=(a.provider>=2?a.sent:0)+(b!=null&&b.provider==3?b.sent:0);retries=a.retries;
-            deepChars=(a.provider==1?a.sentChars:0)+(b!=null&&b.provider==1?b.sentChars:0);
+            if(a.chain!=null){int n=0;long k=0;for(OnlineTranslator t:a.chain){n+=t.provider>=2?t.sent:0;k+=t.provider==1?t.sentChars:0;}requests=n;deepChars=k;}
+            else requests=(a.provider>=2?a.sent:0)+(b!=null&&b.provider==3?b.sent:0);retries=a.retries;
+            if(a.chain==null)deepChars=(a.provider==1?a.sentChars:0)+(b!=null&&b.provider==1?b.sentChars:0);
         }
+        shares=tr.shares();
         if(!tr.lastSwitch.isEmpty())lastSwitch=tr.lastSwitch;
         error199=tr.issue();
         deepCount=tr.deepCount;directCount=tr.directCount;backupCount=tr.backupCount;originalCount=tr.originals;phraseCount=tr.phraseCount;usage=tr.usage();warning=fallbackWarning+tr.warning();onlineCount=cloudCount+tr.onlineCount;
@@ -54,7 +56,7 @@ final class Live {
         while(!retired&&!canceled && pos-clock>=lead&&!paused&&(power==null||!power.isCharging()))try{wait(400);}catch(InterruptedException ex){stop();}
     }
     volatile boolean audioMode;
-    int cloudCount;volatile int deepCount;
+    int cloudCount;volatile int deepCount;volatile String shares="";
     String fallbackWarning="";
     long resume,length;
     int track;boolean pair;

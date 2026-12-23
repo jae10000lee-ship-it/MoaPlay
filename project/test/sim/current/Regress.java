@@ -10,7 +10,7 @@ public class Regress {
     static class Net {
         final AtomicInteger gem=new AtomicInteger(),deep=new AtomicInteger(),help=new AtomicInteger();
         final List<String> deepLines=Collections.synchronizedList(new ArrayList<>()),bodies=Collections.synchronizedList(new ArrayList<>());
-        volatile long gemMs=10,left=900000;volatile int code,helpCode;volatile String helpText="";volatile boolean day,bad,reverse;volatile int limit=99;
+        volatile long gemMs=10,left=900000;volatile int code,helpCode,deepCode;volatile long helpMs;volatile String helpText="";volatile boolean day,bad,reverse;volatile int limit=99;
     }
     static class Rig implements AutoCloseable {
         final Net net=new Net();final Map<String,String> store=new java.util.concurrent.ConcurrentHashMap<>();
@@ -30,7 +30,7 @@ public class Regress {
             t.transport=p==1?new OnlineTranslator.Transport(){
                 public String get(String u,String k,int ms){return "{character_limit:1000000,character_count:"+(1000000-net.left)+"}";}
                 public String post(String u,String k,String b,int ms)throws Exception{
-                    net.deep.incrementAndGet();net.bodies.add(b);JSONArray in=new JSONObject(b).getJSONArray("text"),out=new JSONArray();
+                    net.deep.incrementAndGet();net.bodies.add(b);if(net.deepCode!=0)throw new OnlineTranslator.HttpStatus(net.deepCode);JSONArray in=new JSONObject(b).getJSONArray("text"),out=new JSONArray();
                     for(int i=0;i<in.length();i++){net.deepLines.add(in.getString(i));out.put(new JSONObject().put("text","딥엘 "+i));}
                     return new JSONObject().put("translations",out).toString();
                 }
@@ -49,6 +49,7 @@ public class Regress {
             }:(u,k,b,ms)->{
                 net.help.incrementAndGet();net.bodies.add(b);
                 if(net.helpCode!=0){OnlineTranslator.HttpStatus e=new OnlineTranslator.HttpStatus(net.helpCode);e.parse(null,new JSONObject().put("message",net.helpText));throw e;}
+                Tick.sleep(net.helpMs);
                 String user=new JSONObject(b).getJSONArray("messages").getJSONObject(1).getString("content");
                 return new JSONObject().put("choices",new JSONArray().put(new JSONObject().put("message",new JSONObject().put("content",reply(user,"보조"))))).toString();
             };
@@ -73,6 +74,21 @@ public class Regress {
         ArrayList<Cue> lines(long from,int n,long gap){ArrayList<Cue> r=new ArrayList<>();for(int i=0;i<n;i++)r.add(new Cue(from+i*gap,from+i*gap+gap-500,"大事な台詞その"+from+"の"+i+"番目です"));return r;}
         ArrayList<Cue> scene(ArrayList<Cue> rows,long end){ArrayList<Cue> out=new ArrayList<>();scenes.translate(new SceneBuilder.Scene(rows.get(0).a,end,rows,Collections.emptyList()),out);return out;}
         public void close(){stop=true;}
+    }
+    /** The user's order with real routing. -1 is the device model. */
+    static Rig ordered(int share,int... order)throws Exception{
+        Rig r=new Rig(true);List<OnlineTranslator> chain=new ArrayList<>();int device=-1;
+        for(int n:order)if(n==-1)device=chain.size();else chain.add(r.api(n));
+        r.gem=chain.get(0);r.gem.chain=chain;r.gem.deviceAt=device;r.gem.deepShare=share;r.gem.helpers=new ArrayList<>(chain.subList(1,chain.size()));
+        r.tr.online=r.gem;r.tr.local=device>=0;
+        r.scenes=Scenes.open(r.cache,r.tr,0);r.scenes.retired=()->r.retired;
+        r.scenes.clock=new DeadlineRouter.Clock(){public long at(){return r.at;}public boolean paused(){return r.paused;}public boolean waiting(){return r.waiting;}};
+        return r;
+    }
+    static final String DAILY="Rate limit reached on requests per day (RPD)";
+    static void counts(Rig r,int groq,int gem,int deep,int device){
+        check(r.net.help.get()==groq&&r.net.gem.get()==gem&&r.net.deepLines.size()==deep&&r.device.get()==device,
+            "Groq "+r.net.help+" Gemini "+r.net.gem+" DeepL "+r.net.deepLines.size()+" device "+r.device);
     }
     interface Test {void run()throws Exception;}
     static final Map<String,Test> TESTS=new LinkedHashMap<>();
@@ -329,6 +345,80 @@ public class Regress {
                 OnlineTranslator g=r.api(5);r.net.helpCode=429;r.net.helpText="Rate limit reached on tokens per minute (TPM)";
                 g.sceneBatch(new JSONObject("{lines:[]}"));check(g.last.equals("http_429")&&!r.store.containsKey("chatBlocked.5"),"minute is not a day");
             }
+        });
+        TESTS.put("순서 · 맨 앞이 답하면 나머지는 쓰지 않음",()->{
+            for(int[] o:new int[][]{{5,3,1,-1},{5,1,3,-1}})try(Rig r=ordered(10,o)){
+                r.scene(r.lines(30000,4,3000),42000);counts(r,1,0,0,0);check(r.tr.shares().equals("Groq 4줄"),r.tr.shares());}
+            try(Rig r=ordered(10,3,5,1,-1)){r.scene(r.lines(30000,4,3000),42000);counts(r,0,1,0,0);}
+            try(Rig r=ordered(10,1,5,3,-1)){r.scene(r.lines(30000,4,3000),42000);counts(r,0,0,4,0);
+                check(r.cache.range(0,99999).size()==4&&r.cache.confirmed(r.lines(30000,1,3000).get(0))!=null,"DeepL first is final");}
+        });
+        TESTS.put("순서 · Groq 한도 뒤 Gemini와 DeepL 중 먼저 둔 쪽",()->{
+            try(Rig r=ordered(10,5,3,1,-1)){r.net.helpCode=429;r.net.helpText=DAILY;r.scene(r.lines(30000,4,3000),42000);counts(r,1,1,0,0);}
+            try(Rig r=ordered(10,5,1,3,-1)){r.net.helpCode=429;r.net.helpText=DAILY;r.scene(r.lines(30000,4,3000),42000);counts(r,1,0,4,0);}
+            try(Rig r=ordered(10,3,5,1,-1)){r.net.code=403;r.scene(r.lines(30000,4,3000),42000);counts(r,1,1,0,0);}
+            // DeepL fails too: the next place takes over, then the device model.
+            try(Rig r=ordered(10,5,1,3,-1)){r.net.helpCode=401;r.net.deepCode=456;r.scene(r.lines(30000,4,3000),42000);counts(r,1,1,0,0);}
+            try(Rig r=ordered(10,5,1,3,-1)){r.net.helpCode=401;r.net.deepCode=456;r.net.code=403;r.scene(r.lines(30000,4,3000),42000);counts(r,1,1,0,4);}
+        });
+        TESTS.put("순서 · DeepL은 정한 몫까지만",()->{
+            for(int share:new int[]{10,100})try(Rig r=ordered(share,5,1,3,-1)){
+                r.net.helpCode=401;for(int i=0;i<4;i++)r.scene(r.lines(30000+i*30000,8,3000),54000+i*30000);
+                int deep=r.net.deepLines.size();check(share==10?deep==20:deep==32,"DeepL "+deep);
+                check(r.device.get()==0&&r.shown.size()+0>=0&&r.tr.originals==0,"gap");check(share==100?r.net.gem.get()==0:r.net.gem.get()==2,"Gemini "+r.net.gem);
+            }
+        });
+        TESTS.put("순서 · 분당 한도에는 여유가 있으면 기다림",()->{
+            try(Rig r=ordered(10,5,1,3,-1)){
+                r.net.helpCode=429;r.net.helpText="Rate limit reached on tokens per minute (TPM)";
+                Thread t=new Thread(()->r.scene(r.lines(60000,4,3000),72000));t.start();Tick.sleep(5000);r.net.helpCode=0;t.join();
+                counts(r,2,0,0,0);
+            }
+        });
+        TESTS.put("순서 · 늦으면 다음이 먼저 보이고 앞이 도착하면 교체",()->{
+            try(Rig r=ordered(10,5,3,-1)){
+                r.at=0;r.net.helpMs=3000;r.scene(r.lines(4000,2,3000),10000);Tick.sleep(4000);
+                check(r.net.gem.get()==1&&r.shown.get(4000L)!=null,"no hedge");check(r.cache.range(0,9999).get(0).text.startsWith("보조"),"Groq result lost: "+r.cache.range(0,9999).get(0).text);
+            }
+            // A lower service that answers after the kept result must not overwrite it.
+            try(Rig r=ordered(10,5,3,-1)){
+                r.net.helpMs=2500;r.net.gemMs=6000;r.scene(r.lines(4000,2,3000),10000);Tick.sleep(8000);
+                check(r.net.gem.get()==1&&r.cache.range(0,9999).get(0).text.startsWith("보조"),"overwritten");
+            }
+        });
+        TESTS.put("순서 · 기기를 맨 위에 두면 바로 표시하고 AI로 교체",()->{
+            try(Rig r=ordered(10,-1,5,3)){
+                r.net.helpMs=3000;ArrayList<Cue> rows=r.lines(30000,3,3000);Thread t=new Thread(()->r.scene(rows,39000));t.start();Tick.sleep(1500);
+                check("기기 번역".equals(r.shown.get(30000L)),"not shown at once");t.join();
+                counts(r,1,0,0,3);check(r.cache.range(0,99999).get(0).text.startsWith("보조")&&r.tr.shares().equals("Groq 3줄"),r.tr.shares());
+            }
+            // Every AI is down: the device text stays.
+            try(Rig r=ordered(10,-1,5,3)){r.net.helpCode=401;r.net.code=403;r.scene(r.lines(30000,3,3000),39000);counts(r,1,1,0,3);check(r.tr.originals==0,"original");}
+        });
+        TESTS.put("순서 · 기기를 끄면 기기 번역 0회",()->{
+            try(Rig r=ordered(10,5,3)){r.net.helpCode=401;r.net.code=403;r.at=20000;r.scene(r.lines(21000,3,3000),30000);counts(r,1,1,0,0);check(r.tr.originals==3,"originals "+r.tr.originals);}
+        });
+        TESTS.put("순서 · 일시정지와 탐색에서 멈춤 없음",()->{
+            try(Rig r=ordered(10,5,1,-1)){r.paused=true;r.net.helpCode=401;r.scene(r.lines(3000,3,3000),12000);counts(r,1,0,3,0);}
+            try(Rig r=ordered(10,5,1,-1)){r.net.helpMs=9000;Thread t=new Thread(()->r.scene(r.lines(60000,3,3000),69000));t.start();Tick.sleep(1000);long s=Tick.ms();r.retired=true;t.join();
+                check(Tick.ms()-s<2000,"seek waited "+(Tick.ms()-s));}
+            try(Rig r=ordered(100,5,1,3,-1)){r.net.helpCode=401;r.net.code=403;r.at=100000;r.scene(r.lines(80000,4,4000),96000);check(r.net.deepLines.isEmpty(),"past lines were bought");}
+        });
+        TESTS.put("순서 · 키와 동의가 없는 서비스는 건너뜀",()->{
+            SharedPreferences p=new SharedPreferences();
+            for(int n:new int[]{1,3,5})OnlineKey.encrypt(p,n,"mock","").apply();
+            p.edit().putBoolean("online19",true).putBoolean("textLive198",true).putString("liveMode198","auto").putInt("liveService198",3).putBoolean("dualText198",true).putInt("order198",1).apply();
+            check(ChainRouter.label(OnlineKey.current(p)).equals("Gemini → DeepL → 기기"),"auto "+ChainRouter.label(OnlineKey.current(p)));
+            check(OnlineKey.route(p,true,()->false,new HashMap<>()).chain==null,"old mode changed");
+            p.edit().putString("chain202","5,1,-1,3").putString("liveMode198","custom").putBoolean("ok202.5",true).putBoolean("ok202.3",true).apply();
+            OnlineTranslator t=OnlineKey.route(p,true,()->false,new HashMap<>());
+            check(t.provider==5&&t.chain.size()==2&&t.chain.get(1).provider==3&&t.deviceAt==1,"DeepL without consent");
+            p.edit().putBoolean("ok202.1",true).apply();check(t.cancel.stopped()==false,"unrelated consent");
+            t=OnlineKey.route(p,true,()->false,new HashMap<>());check(t.chain.size()==3&&t.deviceAt==2,"three");
+            OnlineKey.removeKey(p,5);check(t.cancel.stopped(),"deleted key still used");
+            check(OnlineKey.custom(p)&&OnlineKey.primary(p,true)==1&&OnlineKey.enabled(p,true),"next moves up");
+            OnlineKey.removeKey(p,1);OnlineKey.removeKey(p,3);check(!OnlineKey.enabled(p,true),"no service left");
+            check(ChainRouter.write(ChainRouter.parse("5,5,9,x,-1")).equals("5,-1"),"parse");
         });
         TESTS.put("진단 기록에 대사·키·파일 정보 없음",()->{
             java.io.File dir=java.nio.file.Files.createTempDirectory("log").toFile();TranslationLog.init(dir);

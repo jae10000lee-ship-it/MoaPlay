@@ -55,6 +55,7 @@ public final class CaptionService extends Service {
         tr.assist=settings.getBoolean("phrases18",true);
         try{tr.personal=JaKoPhrases.parse(settings.getString("lex18",""));}catch(IllegalArgumentException ignored){}
         tr.live=live;
+        tr.local=!live||!OnlineKey.custom(settings)||OnlineKey.chosen(settings).contains(ChainRouter.DEVICE);
         if(OnlineKey.enabled(settings,live)&&Lang.scene(lang,target)){
             OnlineTranslator client=audioBackup?OnlineKey.audioBackup(settings,cancel,tr.personal):OnlineKey.route(settings,live,cancel,tr.personal);
             if(client!=null){

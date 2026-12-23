@@ -34,6 +34,15 @@ final class CaptionTranslator implements AutoCloseable {
     java.util.function.BooleanSupplier foreign=()->false;
     boolean sends(String lang){return "ko".equals(target)&&("ja".equals(lang)||Lang.online(lang)&&foreign.getAsBoolean());}
     String lastSwitch="";
+    boolean local=true;        // false: the user took the device model out of the order
+    /** Lines by the service whose text was kept, for the usage sheet. */
+    final Map<String,Integer> byEngine=new java.util.concurrent.ConcurrentHashMap<>();
+    void tally(String engine){byEngine.merge(engine.matches("memory|dictionary|source|draft")?"저장·사전":engine,1,Integer::sum);}
+    String shares(){
+        StringJoiner s=new StringJoiner(" · ");
+        byEngine.entrySet().stream().sorted((a,b)->b.getValue()-a.getValue()).forEach(x->s.add(x.getKey()+" "+x.getValue()+"줄"));
+        return s.toString();
+    }
     java.util.function.BooleanSupplier record=()->false;
     String fileHash="";
     void video(String key,long start){
@@ -152,9 +161,9 @@ final class CaptionTranslator implements AutoCloseable {
                 if(pair&&text==null)text=JaKoPhrases.lookup(g.text,personal,assist);
                 if(text!=null){phraseCount++;used="phrase";engine="회화 사전";}
                 else{
-                    if(pair)text=attempt(primary,"onnx",input,g,trace);
+                    if(pair&&local)text=attempt(primary,"onnx",input,g,trace);
                     if(text!=null){directCount++;used="onnx";engine="일한 ONNX";}
-                    else if((text=attempt(backup,"mlkit",input,g,trace))!=null){backupCount++;used="mlkit";engine="ML Kit";}
+                    else if(local&&(text=attempt(backup,"mlkit",input,g,trace))!=null){backupCount++;used="mlkit";engine="ML Kit";}
                     else engine="원문 유지";
                     if(pair&&assist)text=JaKoPhrases.polish(g.text,text);
                 }

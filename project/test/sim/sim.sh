@@ -21,7 +21,7 @@ else
  python3 -I project/test/sim/host.py $S $O/gen;glue=current
  python3 project/test/onnx/keys197.py;cp build/onnx-qa/OnlineKey.java $O/gen/
 fi
-for f in Scenes DeadlineRouter OnlineTranslator Tick Lang SyncGate Limits StoryState SceneBuilder SubtitleTimeline CostMeter Prompts TextTranslator JaKoPhrases CaptionTranslator Subs Speech Sentences Japanese TranslationLog;do
+for f in Scenes ChainRouter DeadlineRouter OnlineTranslator Tick Lang SyncGate Limits StoryState SceneBuilder SubtitleTimeline CostMeter Prompts TextTranslator JaKoPhrases CaptionTranslator Subs Speech Sentences Japanese TranslationLog;do
  if [[ ! -f $O/gen/$f.java && -f $S/$f.java ]];then cp $S/$f.java $O/src/;fi
 done
 cat > $O/src/Doubles.java <<'J'

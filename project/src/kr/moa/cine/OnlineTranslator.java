@@ -333,6 +333,10 @@ final class OnlineTranslator implements TextTranslator {
     int seenLines,paidLines;volatile int paidRun;   // paidRun counts since Gemini last answered
     /** DeepL covers hiccups, not a long outage: a dead Gemini must not turn a whole film into paid lines. */
     boolean affordable(int n){return paidRun+n<=20&&paidLines+n<=Math.max(20,seenLines/10);}
+    /** The user's own order, first to last, this service included. Null keeps the fixed modes. */
+    List<OnlineTranslator> chain;
+    int deviceAt=-1,deepShare=10;
+    boolean share(int n){return deepShare>=100||paidLines+n<=Math.max(20,seenLines*deepShare/100);}
     int sent;long sentChars;   // this session only, for the status sheet
     synchronized void count(int n,long chars){sent+=n;sentChars+=chars;}
     /** A request owns its result fields. Settings, key store and meters stay shared. */
@@ -491,6 +495,14 @@ final class OnlineTranslator implements TextTranslator {
         route="";usedPeer=false;
         if(!Lang.online(lang)){last="unavailable";return null;}
         String[] result=single(lang,texts,ctx);
+        if(chain!=null&&result==null&&!cancel.stopped()){
+            // Without a scene cache the order still holds, but DeepL is left out: its share cannot be checked here.
+            for(OnlineTranslator t:chain)if(t!=this&&t.provider>=2&&result==null&&!cancel.stopped()){
+                peer=t;usedPeer=true;route=providerName()+" "+problem()+" → "+t.providerName();
+                result=t.single(lang,texts,ctx);if(result!=null)last="ok";
+            }
+            return result;
+        }
         if(result!=null||peer==null||cancel.stopped())return result;
         String why=last.equals("unavailable")?disabled?disabledReason:quotaOrBusy?"http_429":last:last;
         if(provider==1||(batchMode?(why.equals("http_429")||why.equals("http_503")||why.equals("daily")||

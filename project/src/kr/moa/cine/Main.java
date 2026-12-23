@@ -223,7 +223,7 @@ public final class Main extends Ui implements Live.Listener {
         LinearLayout bar=put(main,row(),MATCH_PARENT,64);
         ImageView icon=put(bar,new ImageView(this),31,31);icon.setImageResource(R.drawable.ic_app);gap(bar,10);
         put(bar,one("모아플레이",21,FG,true),0,MATCH_PARENT,1);
-        put(bar,glyph("tune",SUB,23,"일한 번역 설정",this::jaSettings),44,44);
+        put(bar,glyph("tune",SUB,23,"설정",this::jaSettings),44,44);
         put(bar,glyph("info",SUB,23,"사용법과 앱 정보",this::help),42,44);
         homeJob=put(main,btn("",14,MINT,0xff133534,14,()->{Work w=CaptionService.current;if(w!=null)select(w.uri);}),MATCH_PARENT,46);
         homeJob.setVisibility(View.GONE);gap(main,10);
@@ -248,7 +248,7 @@ public final class Main extends Ui implements Live.Listener {
         LinearLayout enginePanel=put(main,row(),MATCH_PARENT,72);pad(enginePanel,14,0,0);tap(enginePanel,box(CARD,16),16,this::jaSettings);
         put(enginePanel,glyph("wave",MINT,22,"음성",null),28,42);gap(enginePanel,12);
         LinearLayout engineInfo=put(enginePanel,col(),0,WRAP_CONTENT,1);
-        put(engineInfo,one("일한 번역 설정",15,FG,true),MATCH_PARENT,23);
+        put(engineInfo,one("설정 · 번역 순서",15,FG,true),MATCH_PARENT,23);
         homePack=put(engineInfo,one("",12,SUB,false),MATCH_PARENT,22);
         put(enginePanel,glyph("next",DIM,17,"설정",null),22,40);
         gap(main,8);
@@ -300,13 +300,6 @@ public final class Main extends Ui implements Live.Listener {
         });
     }
     int jpModel(){return SmallModel.SMALL.ready(this)&&prefs.getBoolean("preferSmall18",true)?1:0;}
-    String modelSummary(){
-        String audio=fetching.get()?fetchProgress:jpModel()==1?"Small 인식":"Base 인식(정확도 낮음)";
-        String mt=!prefs.getBoolean("direct15",true)?"ML Kit":JaKoPack.ready(JaKoPack.directory(getNoBackupFilesDir()))?"ONNX 준비됨":PackJob.state.isEmpty()?"전용 모델 받기":"일한 모델 "+PackJob.state;
-        if("llm".equals(prefs.getString("engine18","onnx")))mt=LlamaPack.ready(LlamaPack.directory(getNoBackupFilesDir()))?"LLM · 일괄":"LLM 미설치 · "+mt;
-        if(OnlineKey.enabled(prefs,false))mt=OnlineKey.openError.isEmpty()?"온라인 · 일괄":"온라인 키 오류 · 다시 입력";
-        return audio+"  ·  "+mt;
-    }
     void changeDual(){
         dual=!dual;prefs.edit().putBoolean("dual18",dual).apply();
         if(data!=null&&adapter!=null){paintSourceToggle();adapter.notifyDataSetChanged();}
@@ -378,7 +371,8 @@ public final class Main extends Ui implements Live.Listener {
             secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
             secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             secret.setSaveEnabled(false);box.addView(secret);
-            box.addView(txt((i==3?"Google AI Studio → API 키에서 복사":i==1?"DeepL 계정 → API 키에서 복사 · Developer 무료 크레딧 확인":"인증 정보 입력")+"\n저장 시 예문 こんにちは로 1회 연결 테스트합니다.",13,SUB,false));
+            box.addView(txt((i==3?"Google AI Studio → API 키에서 복사":i==1?"DeepL 계정 → API 키에서 복사 · Developer 무료 크레딧 확인":
+                i==5?"console.groq.com → API Keys에서 복사 (gsk_로 시작)":i==2?"platform.openai.com → API keys에서 복사 · ChatGPT 구독과 별도 결제":"인증 정보 입력")+"\n저장 시 예문 こんにちは로 1회 연결 테스트합니다.",13,SUB,false));
             if(OnlineTranslator.chat(i)){
                 id.setHint("모델 ID · 기본 "+OnlineTranslator.chatModel(i));id.setText(prefs.getString("project19."+i,""));
                 put(box,txt(serviceNote(i),12,SUB,false),MATCH_PARENT,WRAP_CONTENT);box.addView(id);
@@ -405,7 +399,7 @@ public final class Main extends Ui implements Live.Listener {
                     // A second key must not switch the mode the user already chose.
                     if(activate&&!OnlineKey.enabled(prefs,realtime))selectService(realtime,i);
                     else if(activate)toast("키만 저장했습니다 · 지금 모드는 그대로 유지합니다.");
-                    changed.run();if(!activate&&i==5&&!OnlineKey.assists(prefs,i))askAssist(i);
+                    changed.run();if(!activate&&!OnlineKey.current(prefs).contains(i))toast("키를 저장했습니다 · 번역 순서에서 사용할 위치를 정하세요.");
                     testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,i));
                 }catch(Exception e){toast("인증 정보를 저장하지 못했습니다.");}
             };
@@ -419,41 +413,6 @@ public final class Main extends Ui implements Live.Listener {
         return n==5?"공개 모델 GPT-OSS를 Groq에서 실행합니다. 무료 등급이 있고 안내된 한도는 분당 10회, 하루 100회입니다(2026.12 기준). 정확한 한도는 Groq 콘솔에서 확인하세요.":
             n==4?"API 사용량만큼 요금이 부과됩니다. Perplexity 구독과 별개입니다. 웹 검색 없이 번역만 요청합니다. 단가와 크레딧은 Perplexity API 콘솔에서 확인하세요.":
             n==2?"API 사용량만큼 요금이 부과됩니다. ChatGPT 구독과 별개이며 크레딧은 OpenAI 계정에서 확인하세요.":"고급 설정에서 사용할 서비스를 선택하세요.";
-    }
-    void assistSwitch(Sheet sh,int n){
-        CheckBox b=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);b.setTextColor(FG);
-        b.setText("Gemini와 병행 · 늦거나 실패한 장면만");
-        watchSheet(sh,()->{b.setVisibility(OnlineKey.has(prefs,n)?View.VISIBLE:View.GONE);b.setChecked(OnlineKey.assists(prefs,n));});
-        b.setOnClickListener(v->{
-            if(!b.isChecked()){prefs.edit().putBoolean("assist200."+n,false).apply();return;}
-            b.setChecked(false);askAssist(n);
-        });
-    }
-    // Groq used to be hidden two sheets deep. This row keeps it next to the modes.
-    void groqRow(Sheet sh){
-        TextView row=put(sh.body,btn("",14,FG,SURF,12,()->{
-            if(!OnlineKey.has(prefs,5))keyEditor(true,5,false,()->{});
-            else if(OnlineKey.assists(prefs,5))prefs.edit().putBoolean("assist200.5",false).apply();
-            else askAssist(5);
-        }),MATCH_PARENT,46);
-        TextView info=put(sh.body,txt("",13,SUB,false),MATCH_PARENT,WRAP_CONTENT);
-        watchSheet(sh,()->{
-            boolean has=OnlineKey.has(prefs,5),on=OnlineKey.assists(prefs,5),first="groq".equals(prefs.getString("liveMode198",""));
-            row.setVisibility(first?View.GONE:View.VISIBLE);info.setVisibility(first?View.GONE:View.VISIBLE);
-            row.setText(!has?"Groq 무료 AI 병행 · 키 연결하기  ›":on?"Groq 무료 AI 병행 · 켜짐 ✓":"Groq 무료 AI 병행 · 꺼짐 (눌러서 켜기)");
-            row.setTextColor(on?MINT:FG);
-            info.setText(on?"자동 모드 순서 · "+chain():"켜면 자동 모드에서 Gemini가 늦거나 막힌 장면을 DeepL보다 먼저 맡습니다.");
-        });
-    }
-    String chain(){
-        StringBuilder s=new StringBuilder("Gemini");
-        for(int n:OnlineTranslator.ASSIST)if(OnlineKey.assists(prefs,n))s.append(" → ").append(OnlineTranslator.NAMES[n]);
-        if(OnlineKey.has(prefs,1)&&!prefs.getBoolean("protect199",false))s.append(" → DeepL");
-        return s+" → 기기";
-    }
-    void askAssist(int n){
-            confirm(providers[n]+" 병행에 동의하시나요?","Gemini가 늦거나 오류·한도에 걸린 장면의 대사, 앞뒤 문맥, 화자 추정값, 관련 용어와 말투를 "+providers[n]+"에 보냅니다. DeepL보다 먼저 사용하므로 DeepL 크레딧을 아낍니다. 영상 화면·음성·파일명·URI는 보내지 않습니다. "+serviceNote(n),
-                "동의하고 켜기",()->prefs.edit().putBoolean("assist200."+n,true).apply());
     }
     String providerLabel(boolean live){
         if(OnlineKey.dual(prefs,live))return OnlineKey.primary(prefs,live)==1?"DeepL → Gemini":"Gemini → DeepL";
@@ -473,33 +432,6 @@ public final class Main extends Ui implements Live.Listener {
             draw.run();sh.body.postDelayed(this,400);
         }});
     }
-    void enableOnline(boolean realtime,Runnable changed){
-        consent(realtime,()->{
-            if(!prefs.getBoolean("online19",false)||!OnlineKey.openError.isEmpty())onlineSetup(realtime,changed);
-            else{
-                prefs.edit().putBoolean(realtime?"textLive198":"job198",true).apply();
-                changed.run();
-            }
-        });
-    }
-    void onlineSwitch(Sheet sh,boolean realtime){
-        CheckBox b=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);
-        b.setTextColor(FG);
-        Runnable draw=()->{
-            String name=(realtime?"실시간 자막":"AI 자막 생성")+" · "+(prefs.getBoolean("online19",false)?providerLabel(realtime):"온라인 AI");
-            if(!name.contentEquals(b.getText()))b.setText(name);
-            b.setChecked(OnlineKey.enabled(prefs,realtime));
-        };
-        watchSheet(sh,draw);
-        b.setOnClickListener(v->{
-            if(b.isChecked()){b.setChecked(false);enableOnline(realtime,draw);}
-            else {
-                android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(realtime?"textLive198":"job198",false);
-                e.putBoolean(realtime?"dualText198":"dualJob198",false);if(realtime)e.putBoolean("voice198",false).putString("liveMode198","offline");
-                e.apply();
-            }
-        });
-    }
     void selectGemini(boolean live){
         toast("사용 가능한 Gemini 모델 확인 중");
         new Thread(()->{
@@ -517,18 +449,18 @@ public final class Main extends Ui implements Live.Listener {
             });
         },"Moa-models").start();
     }
-    void savedKeys(boolean realtime,boolean testing){
+    void savedKeys(){
         List<Integer> indexes=new ArrayList<>();List<String> labels=new ArrayList<>();
         for(int i=0;i<providers.length;i++)if(OnlineKey.has(prefs,i)){indexes.add(i);labels.add(providers[i]);}
-        if(indexes.isEmpty()){toast("키를 먼저 등록하세요.");return;}
-        new AlertDialog.Builder(this).setTitle(testing?"연결 테스트 · 대체 없이 1회":"저장한 서비스로 전환").setItems(labels.toArray(new String[0]),(dialog,index)->{
-            int n=indexes.get(index);
-            if(testing){
-                testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,n));
-                return;
-            }
-            consent(realtime,()->selectService(realtime,n));
-        }).show();
+        if(indexes.isEmpty()){toast("AI 계정에서 키를 먼저 등록하세요.");return;}
+        new AlertDialog.Builder(this).setTitle("저장한 서비스로 번역").setItems(labels.toArray(new String[0]),(dialog,index)->
+            consent(false,()->selectService(false,indexes.get(index)))).show();
+    }
+    void enableOnline(Runnable changed){
+        consent(false,()->{
+            if(!prefs.getBoolean("online19",false)||!OnlineKey.openError.isEmpty())onlineSetup(false,changed);
+            else{prefs.edit().putBoolean("job198",true).apply();changed.run();}
+        });
     }
     void costSettings(){
         LinearLayout box=col();pad(box,20,10,12);
@@ -558,71 +490,21 @@ public final class Main extends Ui implements Live.Listener {
             e.apply();dialog.dismiss();
         });
     }
-    String dualNotice(int order){
-        return (order==1?"Gemini 결과가 재생 1.5초 전까지 없으면 곧 나올 문장만 DeepL에 보냅니다. 서버 오류와 분당 한도에도 곧 나올 문장만 보내고, 하루 한도에서는 20초 앞까지 보냅니다.":
-            "실시간 텍스트를 DeepL에 보냅니다. 실패하거나 잔량이 5% 미만이면 Gemini에 보냅니다.")+
-            " 음성 직접 번역을 별도로 켜면 Gemini가 먼저 처리합니다. 실패 구간은 기기에서 인식한 텍스트만 DeepL로 보냅니다.";
-    }
-    void onlineActions(Sheet sh,boolean realtime){
+    void onlineActions(Sheet sh){
         CheckBox both=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);
-        both.setTextColor(FG);
-        if(realtime){
-            int[] order={OnlineKey.order(prefs)};
-            LinearLayout strip=put(sh.body,row(),MATCH_PARENT,46);
-            choices(strip,new String[]{"빠르게 · DeepL 우선","품질 · Gemini 우선"},order,()->{
-                int next=order[0],old=OnlineKey.order(prefs);
-                if(next==old)return;
-                Runnable save=()->{
-                    android.content.SharedPreferences.Editor edit=prefs.edit().putInt("order198",next);
-                    if(OnlineKey.dual(prefs,true)&&!prefs.getBoolean("voice198",false))edit.putString("liveMode198",next==1?"auto":"fast");
-                    edit.apply();
-                    order[0]=next;paintChoices(strip,next);
-                };
-                if(!OnlineKey.dual(prefs,true)){save.run();return;}
-                order[0]=old;paintChoices(strip,old);
-                confirm("번역 순서를 바꿀까요?",dualNotice(next),"동의하고 변경",save);
-            });
-            watchSheet(sh,()->both.setText(OnlineKey.order(prefs)==1?"실시간 텍스트 · Gemini → DeepL":"실시간 텍스트 · DeepL → Gemini"));
-        }else both.setText("일괄 장면 번역 · Gemini → DeepL");
-        String flag=realtime?"dualText198":"dualJob198";
+        both.setTextColor(FG);both.setText("Gemini가 막히면 DeepL 사용");
         both.setOnClickListener(v->{
-            if(!both.isChecked()){prefs.edit().putBoolean(flag,false).apply();return;}
+            if(!both.isChecked()){prefs.edit().putBoolean("dualJob198",false).apply();return;}
             both.setChecked(false);
-            if(!OnlineKey.has(prefs,1)||!OnlineKey.has(prefs,3)){toast("아래에서 Gemini와 DeepL 키를 각각 등록하세요.");return;}
-            confirm("두 서비스 사용에 동의하시나요?",(realtime?
-                dualNotice(OnlineKey.order(prefs)):
-                "일괄·미리보기에서 Gemini가 장면을 번역합니다. 429·503 오류 시 DeepL에 보냅니다.")+
+            if(!OnlineKey.has(prefs,1)||!OnlineKey.has(prefs,3)){toast("AI 계정에서 Gemini와 DeepL 키를 각각 등록하세요.");return;}
+            confirm("두 서비스 사용에 동의하시나요?","일괄·미리보기에서 Gemini가 장면을 번역합니다. 429·503 오류 시 DeepL에 보냅니다."+
                 " 자막과 문맥(DeepL 최대 직전 8줄), Gemini에는 관련 용어·말투도 전송합니다. API 요금이 발생할 수 있습니다. DeepL 사용량도 조회합니다.",
-                "동의하고 켜기",()->{android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(flag,true).putBoolean(realtime?"textLive198":"job198",true);if(realtime&&!prefs.getBoolean("voice198",false))e.putString("liveMode198",OnlineKey.order(prefs)==1?"auto":"fast");e.apply();});
+                "동의하고 켜기",()->prefs.edit().putBoolean("dualJob198",true).putBoolean("job198",true).apply());
         });
-        watchSheet(sh,()->both.setChecked(OnlineKey.dual(prefs,realtime)&&OnlineKey.enabled(prefs,realtime)));
-        sh.desc("두 키를 저장한 뒤 모드별로 병행 사용을 켜세요. 키를 바꿔도 병행 설정은 유지됩니다.");
-        put(sh.body,btn("저장한 서비스로 전환",14,FG,CARD,10,()->savedKeys(realtime,false)),MATCH_PARENT,44);
-        put(sh.body,btn("영상별 비용 · 단가 설정",14,FG,CARD,10,this::costSettings),MATCH_PARENT,44);
-
-        TextView modelButton=put(sh.body,btn("",14,MINT,SURF,10,()->selectGemini(realtime)),MATCH_PARENT,46);
-        watchSheet(sh,()->{
-            boolean show=OnlineKey.has(prefs,3);
-            modelButton.setVisibility(show?View.VISIBLE:View.GONE);
-            if(show){
-                String id=OnlineKey.model(prefs,realtime);
-                modelButton.setText((realtime?"실시간":"일괄")+" 모델 · "+(id.isEmpty()?realtime?"자동 Flash-Lite":"자동 Flash":id)+" ▼");
-            }
-        });
-        put(sh.body,btn("서비스 · 모델 · API 키 설정",14,MINT,SURF,10,
-            ()->consent(realtime,()->onlineSetup(realtime,()->{}))),MATCH_PARENT,44);
-        LinearLayout bar=put(sh.body,row(),MATCH_PARENT,46);
-        put(bar,btn("연결 테스트",14,FG,CARD,10,()->savedKeys(realtime,true)),0,44,1);
-        put(bar,btn("저장 키 삭제",14,SUB,CARD,10,()->confirm("저장 키 삭제","두 모드의 온라인 번역을 끄고 모든 서비스의 저장 키를 지웁니다.","삭제",()->OnlineKey.clear(prefs))),0,44,1);
-        watchSheet(sh,()->bar.setVisibility(prefs.getBoolean("online19",false)?View.VISIBLE:View.GONE));
+        watchSheet(sh,()->both.setChecked(OnlineKey.dual(prefs,false)&&OnlineKey.enabled(prefs,false)));
+        put(sh.body,btn("다른 AI로 번역",14,FG,SURF,10,this::savedKeys),MATCH_PARENT,46);
     }
-    void enginePicker(Sheet sh,boolean realtime){
-        if(realtime){
-            onlineSwitch(sh,true);
-            onlineActions(sh,true);
-            styleControls(sh);
-            return;
-        }
+    void enginePicker(Sheet sh){
         RadioGroup group=put(sh.body,new RadioGroup(this),MATCH_PARENT,WRAP_CONTENT);
         String[] titles={"기기 빠른 번역 · ONNX","기기 고품질 · Hy-MT2","온라인 AI 번역 · Gemini / GPT / DeepL"};
         String[] info={"인터넷 없이 빠르게 번역합니다. 첫 설치는 필요합니다.","문맥과 말투를 반영하지만 처리 시간이 깁니다.","서비스에 자막을 보냅니다. API 요금이 발생할 수 있습니다."};
@@ -636,14 +518,14 @@ public final class Main extends Ui implements Live.Listener {
             TextView tip=txt(info[i],13,SUB,false);pad(tip,10,0,8);
             group.addView(tip,MATCH_PARENT,WRAP_CONTENT);
             b.setOnClickListener(v->{
-                if(id==2){if(!OnlineKey.enabled(prefs,false))enableOnline(false,()->{});return;}
+                if(id==2){if(!OnlineKey.enabled(prefs,false))enableOnline(()->{});return;}
                 if(id==1&&!LlamaPack.ready(LlamaPack.directory(getNoBackupFilesDir()))){
                     Sheet install=new Sheet("Hy-MT2 설치 후 선택");llmSettings(install);install.show();return;
                 }
                 prefs.edit().putBoolean("job198",false).putString("engine18",id==0?"onnx":"llm").putBoolean("direct15",true).apply();
             });
         }
-        onlineActions(sh,false);
+        onlineActions(sh);
         watchSheet(sh,()->{
             int n=OnlineKey.enabled(prefs,false)?2:"llm".equals(prefs.getString("engine18","onnx"))?1:0;
             if(n==0&&!prefs.getBoolean("direct15",true))group.clearCheck();else group.check(radios[n].getId());
@@ -666,25 +548,20 @@ public final class Main extends Ui implements Live.Listener {
         });
         sh.option("번역 진단 기록 지우기",false,()->{TranslationLog.clear();toast("진단 기록을 삭제했습니다.");});
     }
-    void jaSettings(){
-        Sheet sh=new Sheet("일한 번역 설정");
-        sh.option("저장공간",false,()->{
-            Uri active=data==null?null:data.uri;
-            long bytes=Cloud.clean(this,active,false,false);
-            confirm(String.format(Locale.KOREA,"드라이브 임시 영상 %.3f GB 삭제",bytes/1e9),"재생 중이거나 자막 생성 중인 영상과 저장 자막은 유지합니다. 임시 영상은 7일 후 자동 정리합니다.","삭제",()->io.execute(()->{
-                Cloud.clean(this,active,true,false);h.post(()->toast("임시 영상 정리 완료"));
-            }));
-        });
-        sh.desc("모든 일본어 자막의 기본 번역·모델·사전 관리");
-        put(sh.body,one("온라인 AI 번역 설정",16,MINT,true),MATCH_PARENT,36);
-        sh.option("계정 연결",false,()->accounts(true,false));
-        sh.option("일괄 번역 고급 설정",false,()->{Sheet sub=new Sheet("일괄 고급 설정");enginePicker(sub,false);sub.show();});
-        sh.option("실시간 Gemini 모델 · DeepL 병행 설정",false,()->{
-            Sheet sub=new Sheet("실시간 온라인 번역");
-            onlineSwitch(sub,true);onlineActions(sub,true);sub.show();
-        });
-        sh.desc("서비스별 키는 두 모드에서 공유합니다. 모델과 병행 여부는 따로 선택할 수 있습니다.");
-        sh.desc("홈의 두 바로가기는 일본어를 한국어로 번역합니다. 음성 인식은 Base가 빠르고 Small은 일본어 인식에 유리합니다. 번역에는 별도의 일한 모델을 사용합니다.");
+    void jaSettings(){new Setup(this).home();}
+    void cleanCloud(){
+        Uri active=data==null?null:data.uri;
+        long bytes=Cloud.clean(this,active,false,false);
+        confirm(String.format(Locale.KOREA,"드라이브 임시 영상 %.3f GB 삭제",bytes/1e9),"재생 중이거나 자막 생성 중인 영상과 저장 자막은 유지합니다. 임시 영상은 7일 후 자동 정리합니다.","삭제",()->io.execute(()->{
+            Cloud.clean(this,active,true,false);h.post(()->toast("임시 영상 정리 완료"));
+        }));
+    }
+    String deviceSummary(){
+        if(fetching.get())return fetchProgress;
+        return "음성 "+(SmallModel.SMALL.ready(this)?"Small":"Base")+" · 번역 "+(!prefs.getBoolean("direct15",true)?"ML Kit":JaKoPack.ready(JaKoPack.directory(getNoBackupFilesDir()))?"ONNX":"ML Kit (전용 모델 받기 전)");
+    }
+    void speechModels(Sheet sh){
+        sh.desc("Base는 빠르고 Small은 일본어를 더 정확하게 인식합니다.");
         int[] quickModel={jpModel()};
         LinearLayout modes=put(sh.body,row(),MATCH_PARENT,46);
         choices(modes,new String[]{"빠르게  ·  Base","정확하게  ·  Small"},quickModel,()->prefs.edit().putBoolean("preferSmall18",quickModel[0]==1).apply());
@@ -706,27 +583,10 @@ public final class Main extends Ui implements Live.Listener {
             small.setEnabled(!ready||fetching.get());small.postDelayed(this,500);
         }});
         gap(sh.body,8);
-        sh.option("일한 전용 번역 모델 관리",false,()->{
-            Sheet pack=new Sheet("일한 전용 번역");
-            modelControls(pack,new int[]{3},new int[]{1},new int[]{0},true);pack.show();
-        });
         sh.option(SmallModel.KOTOBA.ready(this)?"Kotoba 설치됨":"일본어 특화 Kotoba 받기 · 약 538MB",false,()->{
             if(!SmallModel.KOTOBA.ready(this))confirm("Kotoba 음성 인식",downloadWarning("약 538MB"),"계속 받기",()->downloadModel(SmallModel.KOTOBA,null));
         });
         sh.desc("Kotoba는 전체 자막 생성과 1분 테스트에서만 사용합니다.");
-        llmSettings(sh);
-        onlineSettings(sh);
-        CheckBox phrases=put(sh.body,new CheckBox(this),MATCH_PARENT,48);
-        phrases.setText("일본어 회화와 수량 표현 보정");phrases.setTextColor(FG);
-        phrases.setChecked(prefs.getBoolean("phrases18",true));
-        phrases.setOnCheckedChangeListener((b,on)->prefs.edit().putBoolean("phrases18",on).apply());
-        CheckBox src=put(sh.body,new CheckBox(this),MATCH_PARENT,48);
-        src.setText("목록에서 일본어 원문 함께 보기");src.setTextColor(FG);src.setChecked(dual);
-        src.setOnCheckedChangeListener((b,on)->{if(on!=dual)changeDual();});
-        sh.desc("원문은 한국어 자막 아래에서 대조할 수 있습니다. 영상 화면과 내보낸 자막은 번역문을 유지합니다.");
-        sh.option("내 표현 사전   "+lexiconSize()+"개",false,()->lexicon(null));
-        sh.desc("사전과 회화 보정은 다음 자막 작업부터 적용됩니다. 다른 언어는 일반 영상 열기에서 선택하세요.");
-        sh.show();
     }
     Runnable pendingSmallNext;
     VideoData pendingSmallVideo;
@@ -1241,9 +1101,9 @@ public final class Main extends Ui implements Live.Listener {
     void playerMenu(){
         Sheet s=new Sheet("재생 설정");
         s.option("실시간 자막     "+(live==null?"꺼짐":"켜짐"),live!=null,this::toggleLive);
-        s.option("실시간 설정     "+pair(),false,this::chooseLive);
+        s.option("실시간 자막 설정     "+pair(),false,this::chooseLive);
         s.option("AI 자막 생성 및 관리",false,this::generate);
-        s.option("일한 설정과 내 표현 사전",false,this::jaSettings);
+        s.option("전체 설정",false,this::jaSettings);
         s.option("화면 비율     "+scaleNames[scale],false,()->options("화면 비율",scaleNames,scale,i->{scale=i;player.setVideoScale(scales[i]);}));
         s.option("오디오 트랙",false,()->trackMenu(false));
         s.option("영상에 포함된 자막",false,()->trackMenu(true));
@@ -1489,7 +1349,7 @@ public final class Main extends Ui implements Live.Listener {
             sh.desc("이어 만들기는 중단 당시의 언어를 유지합니다. 아래에서 새로 시작하면 임시본을 교체합니다.");
         }
         int[] src={japan?3:lang},dst={japan?1:prefs.getInt("target",1)},model={japan?batchModel():prefs.getInt("model",0)};
-        cards(sh,false,src,dst,model);
+        cards(sh,src,dst,model);
         File oldDraft=CaptionService.partial(this,data.uri);
         boolean oldPreview=CaptionService.checkpoints(this,data.uri).getLong("end",0)>0;
         if(oldPreview&&oldDraft.isFile())sh.desc("이전 버전의 미리보기 임시본은 전체 자막으로 이어 만들 수 없습니다. 전체 생성을 새로 시작하세요.");
@@ -1644,6 +1504,7 @@ public final class Main extends Ui implements Live.Listener {
             final int n=i;
             TextView b=btn(values[i],13,FG,SURF,11,()->{index[0]=n;paintChoices(strip,n);changed.run();});
             b.setPadding(d(2),0,d(2),0);
+            b.setSingleLine(false);b.setMaxLines(1);   // a single-line view never shrinks its text
             if(Build.VERSION.SDK_INT>=26)b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             put(strip,b,0,MATCH_PARENT,1);if(i>0)margins(b,6,0,0,0);
         }
@@ -1658,7 +1519,7 @@ public final class Main extends Ui implements Live.Listener {
         if(live!=null)return;
         Work w=CaptionService.current;
         if(data==null){
-            if(homePack!=null){String summary=modelSummary();if(!summary.contentEquals(homePack.getText()))homePack.setText(summary);}
+            if(homePack!=null){String summary=fetching.get()?fetchProgress:new Setup(this).orderNow();if(!summary.contentEquals(homePack.getText()))homePack.setText(summary);}
             if(homeJob!=null){boolean active=w!=null&&!w.done;homeJob.setVisibility(active?View.VISIBLE:View.GONE);
                 if(active)homeJob.setText("AI 자막 생성 중   "+w.percent()+"%  ·  "+w.remaining());}
             return;
@@ -1832,25 +1693,6 @@ public final class Main extends Ui implements Live.Listener {
         if(keyLimit>0)left=Math.min(left,Math.max(0,keyLimit-Limits.number(view,"deepUsageKeyCount")));
         return today+"  |  "+Limits.remaining(left,view);
     }
-    void accounts(boolean realtime,boolean extra){
-        Sheet sh=new Sheet(extra?"다른 서비스":"계정 연결");
-        for(int n:extra?new int[]{2,4,0}:new int[]{3,5,1}){
-            TextView label=put(sh.body,txt("",15,FG,true),MATCH_PARENT,WRAP_CONTENT);
-            LinearLayout bar=put(sh.body,row(),MATCH_PARENT,48);
-            TextView test=put(bar,btn("테스트",14,MINT,SURF,10,()->testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,n))),0,44,1);
-            TextView change=put(bar,btn("변경",14,FG,SURF,10,()->keyEditor(realtime,n,false,()->{})),0,44,1);
-            TextView del=put(bar,btn("삭제",14,SUB,SURF,10,()->confirm(providers[n]+" 키 삭제","이 서비스의 저장 키만 삭제합니다.","삭제",()->OnlineKey.removeKey(prefs,n))),0,44,1);
-            watchSheet(sh,()->{
-                boolean has=OnlineKey.has(prefs,n);
-                label.setText(providers[n]+(has?"  ✓ 키 저장됨":"  연결 전")+"  "+prefs.getString("test198."+n,""));
-                test.setEnabled(has);del.setEnabled(has);change.setText(has?"변경":"연결하기");
-            });
-            sh.desc(n==3?"무료·유료 등급은 Google AI Studio에서 확인하세요.":n==1?usage198():serviceNote(n));
-            if(OnlineTranslator.chat(n))assistSwitch(sh,n);
-        }
-        if(!extra)sh.option("유료 서비스 · GPT, Perplexity 등  ›",false,()->accounts(realtime,true));
-        sh.show();
-    }
     void budget(){
         LinearLayout body=col();pad(body,16,10,10);
         String[] keys={"dayWon","monthWon","fx198"},labels={"하루 한도(원)","한 달 한도(원)","환율(원/USD) · 기본 1,400원"};
@@ -1869,29 +1711,6 @@ public final class Main extends Ui implements Live.Listener {
                     e.putString(keys[i],v);
                 }e.apply();
             }).show();
-    }
-    void advanced198(int[] src,int[] dst,int[] model){
-        Sheet sub=new Sheet("고급 설정");
-        sub.desc("미리 준비 시간 · 일시정지 또는 충전 중에는 영상 끝까지 준비할 수 있어요. 온라인 사용량이 늘 수 있습니다.");
-        int[] lead={Math.max(0,Math.min(2,prefs.getInt("ahead198",90)/30-1))};
-        choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"30초","60초","90초"},lead,()->prefs.edit().putInt("ahead198",(lead[0]+1)*30).apply());
-        int[] backup={prefs.getBoolean("protect199",false)?1:0};
-        sub.desc("DeepL 크레딧 보호 · 자동과 음성까지 AI에 적용\n쓰지 않음을 고르면 Gemini가 늦거나 실패해도 DeepL 번역을 요청하지 않고 병행 AI나 기기로 번역합니다. 잔량 조회와 연결 테스트는 별도이며 빠르게 모드는 그대로 DeepL을 사용합니다.");
-        choices(put(sub.body,row(),MATCH_PARENT,46),new String[]{"늦을 때만 DeepL","DeepL 쓰지 않음"},backup,()->prefs.edit().putBoolean("protect199",backup[0]==1).apply());
-        sub.option("Gemini 실시간 모델",false,()->selectGemini(true));
-        sub.option("Gemini 일괄 모델",false,()->selectGemini(false));
-        sub.option("예산 상한 · 추정치",false,this::budget);
-        sub.option("비용 단가",false,this::costSettings);
-        sub.option("영어·중국어 대사 온라인 번역     "+(prefs.getBoolean("ok200.lang",false)?"켜짐":"꺼짐"),prefs.getBoolean("ok200.lang",false),()->{
-            if(prefs.getBoolean("ok200.lang",false))prefs.edit().putBoolean("ok200.lang",false).apply();
-            else{prefs.edit().remove("ok200.lang").apply();foreignConsent(true,"en","ko",()->{});}
-        });
-        sub.option("원문 함께 보기",dual,this::changeDual);
-        sub.option("내 표현 사전",false,()->lexicon(null));
-        sub.option("진단 기록 · 대사 제외",prefs.getBoolean("diag19",false),()->prefs.edit().putBoolean("diag19",!prefs.getBoolean("diag19",false)).apply());
-        modelControls(sub,src,dst,model,false,true);
-        sub.desc("전문가용 · 실시간 서비스와 병행 순서");
-        onlineSwitch(sub,true);onlineActions(sub,true);sub.show();
     }
     // English and Chinese lines were never sent by 1.9.9, so the old consent does not cover them.
     void foreignConsent(boolean realtime,String from,String to,Runnable next){
@@ -1914,107 +1733,56 @@ public final class Main extends Ui implements Live.Listener {
     void status198(){
         if(live==null)return;
         Sheet s=new Sheet("실시간 자막 상세");
-        s.desc(usage198());
+        s.desc("순서 · "+new Setup(this).orderNow()+"\n"+usage198().replace("  |  "," · "));
         s.desc("지금 상태 · "+(live.error199.isEmpty()?live.warning.isEmpty()?"오류 없음":live.warning.replaceFirst("^ · ",""):live.error199));
-        s.desc("이번 재생에서 사용한 양\n"+(live.audioMode?"Gemini 음성 "+live.onlineCount+"구간":(OnlineKey.primary(prefs,true)<2?"Gemini":OnlineTranslator.NAMES[OnlineKey.primary(prefs,true)])+" 확정 "+live.gemLines+"줄 · 요청 "+live.requests+"회 · 재시도 "+live.retries+"회")
-            +"\nDeepL 번역 "+live.deepCount+"줄 · "+live.deepChars+"자"+(live.deepCount>0?" (늦어서 "+live.lateLines+" · 오류·한도 "+live.errorLines+")":"")
-            +(live.replaced>0?"\n이 중 "+live.replaced+"줄은 이후 AI 번역으로 바뀜":"")
-            +(live.assistLines>0?"\n병행 AI ("+(OnlineKey.primary(prefs,true)==5?"Gemini":chain().replaceAll("^Gemini( → )?|(?:DeepL → )?기기$","").replaceAll(" → $",""))+") "+live.assistLines+"줄":"")
-            +"\n저장된 번역 재사용 "+live.cacheLines+"줄 · 기기 "+(live.directCount+live.backupCount)+"줄 (ONNX "+live.directCount+", ML Kit "+live.backupCount+") · 원문 "+live.originalCount+"줄");
+        s.desc("이번 재생에서 번역한 양\n"+(live.audioMode?"Gemini 음성 "+live.onlineCount+"구간":live.shares.isEmpty()?"DeepL "+live.deepCount+"줄 · 다른 AI "+(live.gemLines+live.assistLines)+"줄 · 기기 "+(live.directCount+live.backupCount)+"줄 · 원문 "+live.originalCount+"줄":live.shares)
+            +"\nAI 요청 "+live.requests+"회 · 재시도 "+live.retries+"회 · DeepL "+live.deepChars+"자"+(live.replaced>0?"\n먼저 보인 DeepL "+live.replaced+"줄은 앞 순서의 AI 번역으로 바뀜":""));
         if(!live.lastSwitch.isEmpty())s.desc("지난 대체 이유 · "+live.lastSwitch+(live.error199.isEmpty()?" (지금은 해결됨)":""));
         s.option("화면 안내 표시 · 위치",false,this::chipSettings);
         s.desc((live.audioMode?"Gemini 음성":liveModel==3?"SenseVoice":liveModel==1?"Small":liveModel==2?"Tiny":"Base")+" · "+live.phase);
         s.show();
     }
-    void cards(Sheet sh,boolean realtime,int[] src,int[] dst,int[] model){
-        String[] modes=realtime?new String[]{"auto","groq","fast","voice","offline"}:new String[]{"fast","balanced","best"};
-        String[] labels=realtime?new String[]{"자동 · Gemini 먼저 (추천)","Groq 먼저 · 무료","빠르게 · DeepL","음성까지 AI","인터넷 없이"}:new String[]{"빠르게","균형 (추천)","최고 품질"};
-        String key=realtime?"liveMode198":"batchMode198";
+    /** How whole subtitle files are made. The live order has its own page. */
+    void cards(Sheet sh,int[] src,int[] dst,int[] model){
+        String[] modes={"fast","balanced","best"},labels={"빠르게 · DeepL","균형 · Gemini (추천)","최고 품질 · Gemini"};
         for(int i=0;i<modes.length;i++){
             String m=modes[i],title=labels[i];
-            boolean local=m.equals("offline"),fast=m.equals("fast"),voice=m.equals("voice"),best=m.equals("best"),groq=m.equals("groq");
-            int provider=fast?1:groq?5:3;
+            boolean fast=m.equals("fast"),best=m.equals("best");
+            int provider=fast?1:3;
             LinearLayout card=put(sh.body,col(),MATCH_PARENT,WRAP_CONTENT);pad(card,14,10,10);
-            TextView heading=put(card,one("",16,FG,true),MATCH_PARENT,26);
-            TextView note=put(card,txt("",13,SUB,false),MATCH_PARENT,WRAP_CONTENT);
+            TextView heading=put(card,one("",15,FG,true),MATCH_PARENT,24);
+            TextView note=put(card,txt("",12,SUB,false),MATCH_PARENT,WRAP_CONTENT);
             gap(sh.body,7);
             card.setOnClickListener(v->{
-                if(!local&&!OnlineKey.has(prefs,provider)){
-                    confirm(providers[provider]+" 키 연결이 필요해요","계정 연결에서 키를 저장하고 이 카드를 선택하세요.","연결하기",()->keyEditor(realtime,provider,false,()->{}));return;
+                if(!OnlineKey.has(prefs,provider)){
+                    confirm(providers[provider]+" 키 연결이 필요해요","키를 저장한 뒤 이 카드를 선택하세요.","연결하기",()->keyEditor(false,provider,false,()->{}));return;
                 }
-                boolean paired=!local&&!fast&&!groq&&OnlineKey.has(prefs,1),back=groq&&OnlineKey.has(prefs,3);
-                String consent="ok198."+m+"."+(groq?back:paired);
+                boolean paired=!fast&&OnlineKey.has(prefs,1);
+                String consent="ok198."+m+"."+paired;
                 Runnable apply=()->{
-                    android.content.SharedPreferences.Editor e=prefs.edit().putBoolean(consent,true).putString(key,m)
-                        .putBoolean(realtime?"textLive198":"job198",!local).putInt(realtime?"liveService198":"batchService198",provider)
-                        .putBoolean(realtime?"dualText198":"dualJob198",paired);
-                    if(groq)e.putBoolean("back201",back);
-                    if(realtime)e.putBoolean("voice198",voice).putInt("order198",fast?0:1);
-                    if(!local&&(voice||!Lang.scene(CODES[src[0]],CODES[dst[0]]))){src[0]=3;dst[0]=1;}
+                    prefs.edit().putBoolean(consent,true).putString("batchMode198",m).putBoolean("job198",true)
+                        .putInt("batchService198",provider).putBoolean("dualJob198",paired).apply();
+                    if(!Lang.scene(CODES[src[0]],CODES[dst[0]])){src[0]=3;dst[0]=1;}
                     if(best)model[0]=model[0]==3?3:1;
-                    e.apply();
                 };
-                if(local||prefs.getBoolean(consent,false))apply.run();
-                else confirm(title+" 사용 동의",(voice?"Gemini가 발화 구간의 음성을 직접 듣습니다. ":best?"인식이 모호한 구간의 음성을 Gemini에 보내 재확인할 수 있습니다. ":"")+
-                    (fast?"DeepL에 인식문과 문맥을 전송합니다.":(groq?"Groq":"Gemini")+"에 대사, 문맥, 화자 추정값, 관련 용어와 말투를 전송합니다.")+(back?" Groq가 늦거나 한도에 걸린 장면은 같은 내용을 Gemini에 보냅니다.":"")+
+                if(prefs.getBoolean(consent,false))apply.run();
+                else confirm(title+" 사용 동의",(best?"인식이 모호한 구간의 음성을 Gemini에 보내 재확인할 수 있습니다. ":"")+
+                    (fast?"DeepL에 인식문과 문맥을 전송합니다.":"Gemini에 대사, 문맥, 화자 추정값, 관련 용어와 말투를 전송합니다.")+
                     (paired?" 지연·한도 또는 오류 시 DeepL에 대상 문장과 문맥을 전송합니다.":"")+" 영상 화면·파일명·URI는 보내지 않습니다. 서비스 요금이 발생할 수 있습니다.","동의하고 선택",apply);
             });
             watchSheet(sh,()->{
-                boolean active=m.equals(prefs.getString(key,"")),ready=local||OnlineKey.has(prefs,provider);
+                boolean active=OnlineKey.enabled(prefs,false)&&m.equals(prefs.getString("batchMode198","")),ready=OnlineKey.has(prefs,provider);
                 card.setAlpha(ready?1f:0.55f);card.setBackground(box(active?0xff164741:SURF,14));heading.setText((active?"●  ":"○  ")+title);
                 heading.setTextColor(active?MINT:FG);
-                note.setText(local?"기기에서만 번역 · 무료\n속도 ●●●   품질 ●○○":
-                    fast?"모든 대사를 DeepL로 번역 · 1시간 약 1.2만 자 차감\n속도 ●●●   품질 ●●○":
-                    groq?"Groq가 먼저 번역하고 늦거나 한도에 걸리면 "+(OnlineKey.has(prefs,3)?"Gemini가":"기기 번역이")+" 대신해요 · DeepL 사용 안 함\n무료 하루 100회 · 60분 영상 한 편을 다 채우지 못할 수 있어요":
-                    voice?"인식이 어려울 때 Gemini가 직접 듣기 · 데이터 사용 많음\n속도 ●●○   품질 ●●●":
-                    best?"Small / Kotoba + Gemini 장면 번역 · 모호한 구간 음성 확인":
-                    realtime?"먼저 번역하고 늦으면 다음 순서로 · "+chain()+"\n속도 ●●●   품질 ●●●":"기기 인식 + Gemini 장면 번역 · 60분 약 90~150회");
+                note.setText(!ready?"키 없음 · 눌러서 연결":fast?"모든 대사를 DeepL로 번역 · 1시간 약 1.2만 자 차감":
+                    best?"Small / Kotoba 인식 · 모호한 구간은 음성까지 확인":"장면 단위 번역 · 60분 약 90~150회 요청");
             });
-            if(realtime&&m.equals("auto")){groqRow(sh);gap(sh.body,7);}
         }
-        TextView usage=put(sh.body,txt("",13,MINT,false),MATCH_PARENT,WRAP_CONTENT);watchSheet(sh,()->usage.setText(usage198()));
-        LinearLayout buttons=put(sh.body,row(),MATCH_PARENT,50);
-        put(buttons,btn("계정 연결  ›",14,FG,SURF,12,()->accounts(realtime,false)),0,45,1);
-        put(buttons,btn("고급 설정  ›",14,FG,SURF,12,()->{
-            if(realtime)advanced198(src,dst,model);
-            else{Sheet s=new Sheet("기기 번역과 온라인 설정");enginePicker(s,false);s.option("예산 상한 · 추정치",false,this::budget);s.show();}
-        }),0,45,1);
-        styleControls(sh);
-    }
-    void chooseLive(){
-        Sheet sh=new Sheet("실시간 자막 설정");
-        sh.desc("재생하면서 바로 보고, 다음에 같은 영상에서 다시 사용합니다.");
-        boolean oldOnline=OnlineKey.enabled(prefs,true);
-        String oldSecret=OnlineKey.revision(prefs);
-        int oldStyle=prefs.getInt("talk18",0);
-
-        boolean previousDirect=prefs.getBoolean("direct15",true);
-        int[] src={liveLang},dst={liveTarget},quality={liveModel};
-        boolean oldVoice=prefs.getBoolean("voice198",false);
-        sh.option("화면 안내 표시 · 위치",false,this::chipSettings);
-        if(live!=null)sh.option("번역 사용 내역 · 대체 이유",false,this::status198);
-        sh.desc("영상 음성 · 한국어로 번역합니다. 일본어가 기본이며 음성까지 AI는 일본어에서만 동작합니다.");
-        int[] codes={3,2,4,0},pick={0};
-        LinearLayout speech=put(sh.body,row(),MATCH_PARENT,46);
-        choices(speech,new String[]{"일본어","영어","중국어","자동 감지"},pick,()->{
-            src[0]=codes[pick[0]];dst[0]=1;if(src[0]!=3&&quality[0]==3)quality[0]=0;
+        new Setup(this).item(sh,"기기로 번역하거나 다른 AI 쓰기",()->OnlineKey.enabled(prefs,false)?"지금 "+providerLabel(false):"지금 기기 번역 · "+("llm".equals(prefs.getString("engine18","onnx"))?"Hy-MT2":"ONNX"),()->{
+            Sheet s=new Sheet("자막 파일 번역 방식");enginePicker(s);s.show();
         });
-        // The advanced sheet edits the same values and also offers other languages.
-        watchSheet(sh,()->{int n=-1;for(int i=0;i<4;i++)if(codes[i]==src[0]&&dst[0]==1)n=i;paintChoices(speech,n);});
-        cards(sh,true,src,dst,quality);
-        int[] sync={waitSync?0:1};
-        choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자막 맞춰 재생","바로 재생"},sync,()->{});
-        sh.desc("자막 맞춰 재생 · 자막이 준비될 때까지 잠깐 기다렸다가 함께 재생합니다.\n바로 재생 · 영상을 먼저 재생하고 자막은 준비되는 대로 띄웁니다.");
-        put(sh.body,primary("설정 적용",()->{
-            sh.dia.dismiss();
-            boolean restart=oldVoice!=prefs.getBoolean("voice198",false)||oldOnline!=OnlineKey.enabled(prefs,true)||oldStyle!=prefs.getInt("talk18",0)||!oldSecret.equals(OnlineKey.revision(prefs))||previousDirect!=prefs.getBoolean("direct15",true)||src[0]!=liveLang||dst[0]!=liveTarget||quality[0]!=liveModel;
-            liveLang=src[0];liveTarget=dst[0];liveModel=quality[0];waitSync=sync[0]==0;if(!waitSync)releaseWait();
-            prefs.edit().putInt("liveLang",liveLang).putInt("liveTarget",liveTarget).putBoolean("sync",waitSync).putInt("live192",liveModel).apply();
-            if(restart&&live!=null)restartLive();else liveUI();
-            foreignConsent(true,CODES[src[0]],CODES[dst[0]],()->{});
-        }),MATCH_PARENT,50);
-        sh.show();
     }
+    void chooseLive(){new Setup(this).live();}
     void requestPack(boolean mobile){
         if(PackJob.metered(this))confirm("일한 번역 모델",downloadWarning("약 321MB"),"계속 받기",this::beginPack);
         else beginPack();
