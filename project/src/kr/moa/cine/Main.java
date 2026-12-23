@@ -352,7 +352,7 @@ public final class Main extends Ui implements Live.Listener {
         int[] style={prefs.getInt("talk18",0)};
         choices(put(sh.body,row(),MATCH_PARENT,46),new String[]{"자동","해요체","반말"},style,()->prefs.edit().putInt("talk18",style[0]).apply());
     }
-    static final String[] providers={"Google Cloud v2 / v3","DeepL","GPT","Gemini"};
+    static final String[] providers={"Google Cloud v2 / v3","DeepL","GPT · OpenAI","Gemini","Perplexity","GPT-OSS · Groq 무료 등급"};
     void testConnection(OnlineTranslator tr){
         if(tr==null){toast("키를 다시 입력하세요.");return;}
         toast("일본어 예문으로 연결 확인 중");
@@ -380,6 +380,10 @@ public final class Main extends Ui implements Live.Listener {
             secret.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
             secret.setSaveEnabled(false);box.addView(secret);
             box.addView(txt((i==3?"Google AI Studio → API 키에서 복사":i==1?"DeepL 계정 → API 키에서 복사 · Developer 무료 크레딧 확인":"인증 정보 입력")+"\n저장 시 예문 こんにちは로 1회 연결 테스트합니다.",13,SUB,false));
+            if(OnlineTranslator.chat(i)){
+                id.setHint("모델 ID · 기본 "+OnlineTranslator.chatModel(i));id.setText(prefs.getString("project19."+i,""));
+                put(box,txt(serviceNote(i),12,SUB,false),MATCH_PARENT,WRAP_CONTENT);box.addView(id);
+            }
             if(i==0||i==3){
                 id.setHint(i==0?"v2는 비워 두세요 · v3 프로젝트 ID":"Gemini 모델 ID");
                 if(i==3){
@@ -393,13 +397,15 @@ public final class Main extends Ui implements Live.Listener {
                 .setNeutralButton("연결 테스트",null).setPositiveButton(activate?"저장 및 켜기":"저장 및 테스트",null).show();
             View.OnClickListener submit=v->{
                 String k=secret.getText().toString().trim(),model=id.getText().toString().trim();
-                if(k.isEmpty()||k.matches("(?s).*\\s.*")||i==0&&!model.isEmpty()&&!model.matches("[a-zA-Z0-9-]+")||i==3&&!model.isEmpty()&&!model.matches("gemini-[a-zA-Z0-9._-]{1,70}")||!model.isEmpty()&&model.contains(k)){
+                if(k.isEmpty()||k.matches("(?s).*\\s.*")||i==0&&!model.isEmpty()&&!model.matches("[a-zA-Z0-9-]+")||i==3&&!model.isEmpty()&&!model.matches("gemini-[a-zA-Z0-9._-]{1,70}")||OnlineTranslator.chat(i)&&!model.isEmpty()&&!model.matches("[a-zA-Z0-9._/:-]{1,90}")||!model.isEmpty()&&model.contains(k)){
                     toast("키와 프로젝트 또는 모델 ID를 확인하세요.");return;
                 }
                 if(v==dialog.getButton(-3)){OnlineTranslator test=new OnlineTranslator(i,k,model,0,Collections.emptyMap(),()->isDestroyed());test.batchMode=!realtime;testConnection(test);return;}
                 try{
                     OnlineKey.save(prefs,i,k,model,realtime);secret.setText("");dialog.dismiss();
-                    if(activate)selectService(realtime,i);
+                    // A second key must not switch the mode the user already chose.
+                    if(activate&&!OnlineKey.enabled(prefs,realtime))selectService(realtime,i);
+                    else if(activate)toast("키만 저장했습니다 · 지금 모드는 그대로 유지합니다.");
                     changed.run();testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,i));
                 }catch(Exception e){toast("인증 정보를 저장하지 못했습니다.");}
             };
@@ -407,7 +413,23 @@ public final class Main extends Ui implements Live.Listener {
     }
     void consent(boolean realtime,Runnable next){
         confirm((realtime?"실시간":"전체 생성·미리보기")+" 온라인 번역에 동의하시나요?",
-            "일본어 → 한국어 자막을 "+(realtime?"장면별로":"장면별로")+" 전송합니다. Google Cloud에는 문장만, DeepL에는 직전 최대 8줄의 문맥도, GPT·Gemini에는 관련 용어·말투도 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 음성은 음성 기능에 별도 동의한 경우에만 구간별로 Gemini에 보냅니다. 서비스 요금이 발생할 수 있습니다. 키는 암호화해 저장하며 저장하면 이 모드가 켜집니다. 키는 서비스별로 저장합니다. 이 모드에서 선택한 서비스를 사용합니다. DeepL은 남은 글자 수를 조회합니다. Gemini는 사용 가능한 모델 목록을 확인하고 지정 모델을 사용할 수 없으면 다른 Flash 모델을 시도합니다. 연결 테스트는 예문 こんにちは를 보냅니다.","동의하고 계속",next);
+            "일본어 대사를 한국어로 번역하려고 장면별로 전송합니다. 영어와 중국어는 처음 쓸 때 따로 묻습니다. Google Cloud에는 문장만, DeepL에는 직전 최대 8줄의 문맥도, GPT·Gemini에는 관련 용어·말투도 보냅니다. 영상 화면·파일명·URI는 보내지 않습니다. 음성은 음성 기능에 별도 동의한 경우에만 구간별로 Gemini에 보냅니다. 서비스 요금이 발생할 수 있습니다. 키는 암호화해 저장하며 저장하면 이 모드가 켜집니다. 키는 서비스별로 저장합니다. 이 모드에서 선택한 서비스를 사용합니다. DeepL은 남은 글자 수를 조회합니다. Gemini는 사용 가능한 모델 목록을 확인하고 지정 모델을 사용할 수 없으면 다른 Flash 모델을 시도합니다. 연결 테스트는 예문 こんにちは를 보냅니다.","동의하고 계속",next);
+    }
+    static String serviceNote(int n){
+        return n==5?"공개 모델 GPT-OSS를 Groq에서 실행합니다. 무료 등급이 있고 안내된 한도는 분당 10회, 하루 100회입니다(2026.12 기준). 정확한 한도는 Groq 콘솔에서 확인하세요.":
+            n==4?"API 사용량만큼 요금이 부과됩니다. Perplexity 구독과 별개입니다. 웹 검색 없이 번역만 요청합니다. 단가와 크레딧은 Perplexity API 콘솔에서 확인하세요.":
+            n==2?"API 사용량만큼 요금이 부과됩니다. ChatGPT 구독과 별개이며 크레딧은 OpenAI 계정에서 확인하세요.":"고급 설정에서 사용할 서비스를 선택하세요.";
+    }
+    void assistSwitch(Sheet sh,int n){
+        CheckBox b=put(sh.body,new CheckBox(this),MATCH_PARENT,WRAP_CONTENT);b.setTextColor(FG);
+        b.setText("Gemini와 병행 · 늦거나 실패한 장면만");
+        watchSheet(sh,()->{b.setVisibility(OnlineKey.has(prefs,n)?View.VISIBLE:View.GONE);b.setChecked(OnlineKey.assists(prefs,n));});
+        b.setOnClickListener(v->{
+            if(!b.isChecked()){prefs.edit().putBoolean("assist200."+n,false).apply();return;}
+            b.setChecked(false);
+            confirm(providers[n]+" 병행에 동의하시나요?","Gemini가 늦거나 오류·한도에 걸린 장면의 대사, 앞뒤 문맥, 화자 추정값, 관련 용어와 말투를 "+providers[n]+"에 보냅니다. DeepL보다 먼저 사용하므로 DeepL 크레딧을 아낍니다. 영상 화면·음성·파일명·URI는 보내지 않습니다. "+serviceNote(n),
+                "동의하고 켜기",()->prefs.edit().putBoolean("assist200."+n,true).apply());
+        });
     }
     String providerLabel(boolean live){
         if(OnlineKey.dual(prefs,live))return OnlineKey.primary(prefs,live)==1?"DeepL → Gemini":"Gemini → DeepL";
@@ -1785,7 +1807,7 @@ public final class Main extends Ui implements Live.Listener {
     }
     void accounts(boolean realtime,boolean extra){
         Sheet sh=new Sheet(extra?"다른 서비스":"계정 연결");
-        for(int n:extra?new int[]{2,0}:new int[]{3,1}){
+        for(int n:extra?new int[]{5,2,4,0}:new int[]{3,1}){
             TextView label=put(sh.body,txt("",15,FG,true),MATCH_PARENT,WRAP_CONTENT);
             LinearLayout bar=put(sh.body,row(),MATCH_PARENT,48);
             TextView test=put(bar,btn("테스트",14,MINT,SURF,10,()->testConnection(OnlineKey.open(prefs,()->isDestroyed(),Collections.emptyMap(),realtime,n))),0,44,1);
@@ -1796,9 +1818,10 @@ public final class Main extends Ui implements Live.Listener {
                 label.setText(providers[n]+(has?"  ✓ 키 저장됨":"  연결 전")+"  "+prefs.getString("test198."+n,""));
                 test.setEnabled(has);del.setEnabled(has);change.setText(has?"변경":"연결하기");
             });
-            sh.desc(n==3?"무료·유료 등급은 Google AI Studio에서 확인하세요.":n==1?usage198():"고급 설정에서 사용할 서비스를 선택하세요.");
+            sh.desc(n==3?"무료·유료 등급은 Google AI Studio에서 확인하세요.":n==1?usage198():serviceNote(n));
+            if(OnlineTranslator.chat(n))assistSwitch(sh,n);
         }
-        if(!extra)sh.option("다른 서비스  ›",false,()->accounts(realtime,true));
+        if(!extra)sh.option("다른 서비스 · GPT, Perplexity 병행  ›",false,()->accounts(realtime,true));
         sh.show();
     }
     void budget(){
